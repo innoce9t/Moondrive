@@ -133,6 +133,7 @@ function renderMarkdown(text) {
 // Init
 // ------------------------------------------------------------
 async function init() {
+  document.body.classList.add(`platform-${md.system.platform}`);
   state.settings = await md.settings.getAll();
   state.system = await md.system.info();
 
@@ -156,6 +157,7 @@ async function init() {
   bindDriveChanged();
   bindWingetProgress();
   bindAppsProgress();
+  bindAiStream();
   hydrateSettings();
 }
 
@@ -229,8 +231,30 @@ async function grantRoot() {
 // ------------------------------------------------------------
 // Scanning
 // ------------------------------------------------------------
+// Elapsed time + throughput shown while a scan runs.
+const scanClock = { start: 0, timer: null, items: 0 };
+function startScanClock() {
+  scanClock.start = performance.now();
+  scanClock.items = 0;
+  clearInterval(scanClock.timer);
+  const tick = () => {
+    const secs = (performance.now() - scanClock.start) / 1000;
+    $('#scan-elapsed').textContent = `${secs.toFixed(1)}s`;
+    $('#scan-banner-elapsed').textContent = `${secs.toFixed(0)}s`;
+    $('#scan-rate').textContent = formatNumber(Math.round(scanClock.items / Math.max(secs, 0.1)));
+  };
+  tick();
+  scanClock.timer = setInterval(tick, 200);
+}
+function stopScanClock() {
+  clearInterval(scanClock.timer);
+  scanClock.timer = null;
+  return (performance.now() - scanClock.start) / 1000;
+}
+
 function bindScanProgress() {
   md.scan.onProgress((p) => {
+    scanClock.items = (p.files || 0) + (p.dirs || 0);
     $('#scan-files').textContent = formatNumber(p.files);
     $('#scan-dirs').textContent = formatNumber(p.dirs);
     $('#scan-size').textContent = formatBytes(p.totalSize);
@@ -307,8 +331,11 @@ async function startScan(folderPath) {
   $('#scan-dirs').textContent = '0';
   $('#scan-size').textContent = '0 B';
   $('#scan-banner-reused').textContent = '';
+  $('#rescan-btn').disabled = true;
+  startScanClock();
 
   const result = await md.scan.start(folderPath);
+  const elapsed = stopScanClock();
   state.scanning = false;
   overlay.hidden = true;
   $('#scan-banner').hidden = true;
@@ -316,6 +343,7 @@ async function startScan(folderPath) {
   if (!result.ok) {
     toast(result.error || 'Scan failed', 'error', 5000);
     state.scan = null;
+    $('#rescan-btn').disabled = true;
     $('#empty-state').classList.remove('hidden');
     return;
   }
@@ -334,7 +362,7 @@ async function startScan(folderPath) {
   const skipped = result.stats.errors ? ` · ${formatNumber(result.stats.errors)} skipped` : '';
   const reused = result.stats.reused ? ` · ${formatNumber(result.stats.reused)} folders reused` : '';
   toast(
-    `Scanned ${formatNumber(result.stats.files)} files · ${formatBytes(result.stats.totalSize)}${skipped}${reused}`,
+    `${result.cancelled ? 'Scan cancelled — showing partial results: ' : 'Scanned '}${formatNumber(result.stats.files)} files · ${formatBytes(result.stats.totalSize)} in ${elapsed.toFixed(1)}s${skipped}${reused}`,
     'success',
     4200
   );
@@ -732,13 +760,49 @@ async function trashSelectedDupes() {
 // ------------------------------------------------------------
 // AI assistant
 // ------------------------------------------------------------
+function providerLabel() {
+  return state.settings && state.settings.aiProvider === 'chatgpt' ? 'ChatGPT' : 'Gemini';
+}
+
+/** Returns true if the selected AI provider is configured; otherwise guides the user. */
+function ensureAiReady() {
+  const s = state.settings;
+  const ok = s.aiProvider === 'chatgpt' ? s.chatgptConnected : !!s.geminiApiKey;
+  if (ok) return true;
+  toast(
+    s.aiProvider === 'chatgpt' ? 'Connect your ChatGPT account in Settings first' : 'Add your Gemini API key in Settings first',
+    'error',
+    4500
+  );
+  switchView('settings');
+  return false;
+}
+
+// Streaming: main forwards deltas tagged with the request id; the live bubble
+// for that request re-renders as text arrives.
+const aiStreams = new Map(); // requestId -> { bubble, text, msg }
+function bindAiStream() {
+  md.ai.onDelta(({ requestId, delta }) => {
+    const st = aiStreams.get(requestId);
+    if (!st) return;
+    if (st.typing) {
+      st.typing.remove();
+      st.typing = null;
+      const { msg, bubble } = createMessage('assistant');
+      st.msg = msg;
+      st.bubble = bubble;
+    }
+    st.text += delta;
+    st.bubble.innerHTML = renderMarkdown(st.text);
+    const log = $('#chat-log');
+    const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 120;
+    if (nearBottom) log.scrollTop = log.scrollHeight;
+  });
+}
+
 async function sendChat(text) {
-  if (!text.trim()) return;
-  if (!state.settings.geminiApiKey) {
-    toast('Add your Gemini API key in Settings first', 'error', 4500);
-    switchView('settings');
-    return;
-  }
+  if (!text.trim() || state.chatBusy) return;
+  if (!ensureAiReady()) return;
   const intro = $('.chat-intro');
   if (intro) intro.remove();
 
@@ -747,34 +811,73 @@ async function sendChat(text) {
   $('#chat-text').value = '';
   autoGrow($('#chat-text'));
 
-  const typing = appendTyping();
+  const requestId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const stream = { typing: appendTyping(), text: '', bubble: null, msg: null };
+  aiStreams.set(requestId, stream);
+  state.chatBusy = true;
   $('#chat-send').disabled = true;
 
-  const res = await md.ai.ask(state.chatHistory.slice(-12));
-  typing.remove();
+  let res;
+  try {
+    res = await md.ai.ask(state.chatHistory.slice(-12), requestId);
+  } catch (e) {
+    res = { ok: false, error: e.message };
+  }
+  aiStreams.delete(requestId);
+  if (stream.typing) stream.typing.remove();
+  state.chatBusy = false;
   $('#chat-send').disabled = false;
+  $('#chat-text').focus();
 
   if (!res.ok) {
-    appendMessage('assistant', `⚠️ ${res.error}`);
+    if (stream.msg) stream.msg.remove();
+    appendMessage('assistant', `⚠️ ${res.error}`, { error: true });
+    // Drop the unanswered user turn so a retry doesn't send it twice.
+    state.chatHistory.pop();
     return;
   }
-  appendMessage('assistant', res.text);
+  if (stream.bubble) stream.bubble.innerHTML = renderMarkdown(res.text);
+  else appendMessage('assistant', res.text);
   state.chatHistory.push({ role: 'assistant', content: res.text });
 }
 
-function appendMessage(role, content) {
+function clearChat() {
+  state.chatHistory = [];
+  const log = $('#chat-log');
+  log.querySelectorAll('.msg').forEach((m) => m.remove());
+  if (!log.querySelector('.chat-intro')) log.appendChild(state.chatIntroEl);
+  renderProviderBadge();
+  $('#chat-text').focus();
+}
+
+function createMessage(role, { error = false } = {}) {
   const log = $('#chat-log');
   const msg = document.createElement('div');
-  msg.className = `msg ${role}`;
+  msg.className = `msg ${role}${error ? ' error' : ''}`;
   const avatar = role === 'assistant' ? '✦' : '🙂';
   const bubble = document.createElement('div');
   bubble.className = 'msg-bubble';
-  if (role === 'assistant') bubble.innerHTML = renderMarkdown(content);
-  else bubble.textContent = content;
   msg.innerHTML = `<div class="msg-avatar">${avatar}</div>`;
   msg.appendChild(bubble);
+  if (role === 'assistant' && !error) {
+    const copy = document.createElement('button');
+    copy.className = 'msg-copy';
+    copy.title = 'Copy reply';
+    copy.textContent = '⧉';
+    copy.addEventListener('click', () => {
+      navigator.clipboard.writeText(bubble.innerText).then(() => toast('Copied', 'success', 1200));
+    });
+    msg.appendChild(copy);
+  }
   log.appendChild(msg);
   log.scrollTop = log.scrollHeight;
+  return { msg, bubble };
+}
+
+function appendMessage(role, content, opts = {}) {
+  const { bubble } = createMessage(role, opts);
+  if (role === 'assistant') bubble.innerHTML = renderMarkdown(content);
+  else bubble.textContent = content;
 }
 
 function appendTyping() {
@@ -795,8 +898,90 @@ function autoGrow(el) {
 // ------------------------------------------------------------
 // Settings
 // ------------------------------------------------------------
+function setProviderUI(provider) {
+  state.pendingProvider = provider;
+  $$('#ai-provider-seg button').forEach((b) => b.classList.toggle('active', b.dataset.provider === provider));
+  $$('.provider-panel').forEach((p) => (p.hidden = p.dataset.providerPanel !== provider));
+}
+
+function renderChatgptAccount() {
+  const s = state.settings;
+  const connected = !!s.chatgptConnected;
+  $('#chatgpt-account').classList.toggle('connected', connected);
+  $('#chatgpt-account-title').textContent = connected ? s.chatgptEmail || 'ChatGPT account connected' : 'Not connected';
+  $('#chatgpt-account-sub').textContent = connected
+    ? `Connected${s.chatgptPlan ? ` · ${s.chatgptPlan.charAt(0).toUpperCase()}${s.chatgptPlan.slice(1)} plan` : ''} · requests use your ChatGPT subscription`
+    : 'Sign in with your ChatGPT Plus, Pro or Team account — no API key or extra billing.';
+  $('#chatgpt-login').hidden = connected;
+  $('#chatgpt-logout').hidden = !connected;
+  $('#chatgpt-import').hidden = connected;
+  renderProviderBadge();
+}
+
+function renderProviderBadge() {
+  const badge = $('#assistant-provider');
+  const name = $('#assistant-provider-name');
+  if (!badge || !state.settings) return;
+  const s = state.settings;
+  const ready = s.aiProvider === 'chatgpt' ? s.chatgptConnected : !!s.geminiApiKey;
+  badge.textContent = `${ready ? '●' : '○'} ${providerLabel()}${ready ? '' : ' — not set up'}`;
+  badge.classList.toggle('ready', !!ready);
+  if (name) name.textContent = providerLabel();
+}
+
+async function chatgptLogin() {
+  const btn = $('#chatgpt-login');
+  btn.disabled = true;
+  btn.textContent = 'Waiting for browser…';
+  $('#chatgpt-cancel').hidden = false;
+  toast('Finish signing in to ChatGPT in your browser', 'info', 5000);
+  const res = await md.chatgpt.login();
+  btn.disabled = false;
+  btn.textContent = 'Sign in with ChatGPT';
+  $('#chatgpt-cancel').hidden = true;
+  if (!res.ok) {
+    if (!/cancel/i.test(res.error)) toast(res.error, 'error', 6000);
+    return;
+  }
+  state.settings = res.settings;
+  setProviderUI(state.settings.aiProvider);
+  renderChatgptAccount();
+  toast(`Connected to ChatGPT${res.email ? ` as ${res.email}` : ''}`, 'success');
+}
+
+async function chatgptImport() {
+  const res = await md.chatgpt.importCodex();
+  if (!res.ok) {
+    toast(res.error, 'error', 5000);
+    return;
+  }
+  state.settings = res.settings;
+  setProviderUI('chatgpt');
+  renderChatgptAccount();
+  toast('Imported your Codex CLI ChatGPT login', 'success');
+}
+
+async function chatgptLogout() {
+  const ok = await confirmModal({
+    title: 'Disconnect ChatGPT?',
+    body: 'Moondrive will forget its ChatGPT sign-in on this computer. You can reconnect any time.',
+    confirmText: 'Disconnect',
+  });
+  if (!ok) return;
+  const res = await md.chatgpt.logout();
+  state.settings = res.settings;
+  setProviderUI(state.settings.aiProvider);
+  renderChatgptAccount();
+  toast('ChatGPT disconnected', 'info');
+}
+
 function hydrateSettings() {
   const s = state.settings;
+  setProviderUI(s.aiProvider === 'chatgpt' ? 'chatgpt' : 'gemini');
+  $('#chatgpt-model').value = s.chatgptModel || 'gpt-5';
+  renderChatgptAccount();
+  $('#fast-windows-scan').checked = s.fastWindowsScan !== false;
+  $('#fast-windows-row').hidden = md.system.platform !== 'win32';
   $('#gemini-key').value = s.geminiApiKey || '';
   // Coerce any previously-stored (now-removed) model to a valid option.
   const modelSelect = $('#gemini-model');
@@ -820,8 +1005,11 @@ function hydrateSettings() {
 }
 
 async function saveAiSettings() {
+  await md.settings.set('aiProvider', state.pendingProvider || 'gemini');
+  await md.settings.set('chatgptModel', $('#chatgpt-model').value.trim() || 'gpt-5');
   await md.settings.set('geminiApiKey', $('#gemini-key').value.trim());
   state.settings = await md.settings.set('geminiModel', $('#gemini-model').value);
+  renderProviderBadge();
   const flash = $('#ai-saved');
   flash.hidden = false;
   setTimeout(() => (flash.hidden = true), 2000);
@@ -1519,11 +1707,7 @@ async function trashSelectedJunk() {
 // ------------------------------------------------------------
 async function openOrganize() {
   if (!state.scan) { toast('Run a scan first', 'info'); return; }
-  if (!state.settings.geminiApiKey) {
-    toast('Add your Gemini API key in Settings first', 'error', 4500);
-    switchView('settings');
-    return;
-  }
+  if (!ensureAiReady()) return;
   const folder = currentFolder();
   const backdrop = $('#organize-backdrop');
   backdrop.hidden = false;
@@ -1756,8 +1940,21 @@ function bindUI() {
     b.addEventListener('click', () => sendChat(b.dataset.prompt))
   );
 
+  $('#chat-clear').addEventListener('click', clearChat);
+  $('#assistant-provider').addEventListener('click', () => switchView('settings'));
+  state.chatIntroEl = $('.chat-intro');
+
   // settings
   $('#save-ai').addEventListener('click', saveAiSettings);
+  $$('#ai-provider-seg button').forEach((b) => b.addEventListener('click', () => setProviderUI(b.dataset.provider)));
+  $('#chatgpt-login').addEventListener('click', chatgptLogin);
+  $('#chatgpt-cancel').addEventListener('click', () => md.chatgpt.cancelLogin());
+  $('#chatgpt-import').addEventListener('click', chatgptImport);
+  $('#chatgpt-logout').addEventListener('click', chatgptLogout);
+  $('#fast-windows-scan').addEventListener('change', async (e) => {
+    state.settings = await md.settings.set('fastWindowsScan', e.target.checked);
+    toast('Scan setting saved', 'info', 1600);
+  });
   $('#toggle-key').addEventListener('click', () => {
     const inp = $('#gemini-key');
     inp.type = inp.type === 'password' ? 'text' : 'password';
@@ -1795,12 +1992,36 @@ function bindUI() {
     state.settings = await md.settings.set('graphSpacing', Number(e.target.value));
   });
 
-  // keyboard: Escape closes whichever modal is open
+  // keyboard shortcuts
+  const views = ['graph', 'treemap', 'largest', 'history', 'duplicates', 'junk', 'assistant', 'updates', 'startup'];
   document.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape') return;
-    if (!$('#modal-backdrop').hidden) $('#modal-cancel').click();
-    else if (!$('#prompt-backdrop').hidden) $('#prompt-cancel').click();
-    else if (!$('#organize-backdrop').hidden) closeOrganize();
+    const modalOpen = !$('#modal-backdrop').hidden || !$('#prompt-backdrop').hidden || !$('#organize-backdrop').hidden;
+    if (e.key === 'Escape') {
+      if (!$('#modal-backdrop').hidden) $('#modal-cancel').click();
+      else if (!$('#prompt-backdrop').hidden) $('#prompt-cancel').click();
+      else if (!$('#organize-backdrop').hidden) closeOrganize();
+      else if (state.scanning) md.scan.cancel();
+      return;
+    }
+    if (modalOpen) return;
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && /^[1-9]$/.test(e.key)) {
+      e.preventDefault();
+      switchView(views[Number(e.key) - 1]);
+    } else if (mod && e.key === ',') {
+      e.preventDefault();
+      switchView('settings');
+    } else if (mod && e.key.toLowerCase() === 'r') {
+      e.preventDefault(); // never reload the window; rescan instead
+      if (state.scan && !state.scanning) startScan(state.scan.root.path);
+    } else if (
+      (e.key === 'Backspace' || (e.altKey && e.key === 'ArrowUp')) &&
+      !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName) &&
+      state.navStack.length > 1
+    ) {
+      e.preventDefault();
+      onNodeEnter({ _up: true });
+    }
   });
 }
 

@@ -22,38 +22,43 @@
       </div>
 
       <nav class="nav">
+        <div class="nav-group">Explore</div>
         <button class="nav-item active" data-view="graph">
-          <span class="nav-ico">◎</span> Graph
+          <span class="nav-ico">◎</span><span class="nav-label">Graph</span><kbd>1</kbd>
         </button>
         <button class="nav-item" data-view="treemap">
-          <span class="nav-ico">▦</span> Treemap
+          <span class="nav-ico">▦</span><span class="nav-label">Treemap</span><kbd>2</kbd>
         </button>
         <button class="nav-item" data-view="largest">
-          <span class="nav-ico">▤</span> Largest files
-        </button>
-        <button class="nav-item" data-view="duplicates">
-          <span class="nav-ico">⧉</span> Duplicates
-        </button>
-        <button class="nav-item" data-view="junk">
-          <span class="nav-ico">🧹</span> Junk &amp; cache
+          <span class="nav-ico">▤</span><span class="nav-label">Largest files</span><kbd>3</kbd>
         </button>
         <button class="nav-item" data-view="history">
-          <span class="nav-ico">↻</span> Scan history
+          <span class="nav-ico">↻</span><span class="nav-label">Scan history</span><kbd>4</kbd>
+        </button>
+
+        <div class="nav-group">Clean up</div>
+        <button class="nav-item" data-view="duplicates">
+          <span class="nav-ico">⧉</span><span class="nav-label">Duplicates</span><kbd>5</kbd>
+        </button>
+        <button class="nav-item" data-view="junk">
+          <span class="nav-ico">⌫</span><span class="nav-label">Junk &amp; cache</span><kbd>6</kbd>
         </button>
         <button class="nav-item" data-view="assistant">
-          <span class="nav-ico">✦</span> AI assistant
+          <span class="nav-ico">✦</span><span class="nav-label">AI assistant</span><kbd>7</kbd>
         </button>
+
+        <div class="nav-group">System</div>
         <button class="nav-item" data-view="updates">
-          <span class="nav-ico">⭳</span> App updates
+          <span class="nav-ico">⭳</span><span class="nav-label">App updates</span><kbd>8</kbd>
         </button>
         <button class="nav-item" data-view="startup">
-          <span class="nav-ico">⏻</span> Startup apps
+          <span class="nav-ico">⏻</span><span class="nav-label">Startup apps</span><kbd>9</kbd>
         </button>
         <button class="nav-item" data-view="apps">
-          <span class="nav-ico">🗑</span> Uninstall apps
+          <span class="nav-ico">⊖</span><span class="nav-label">Uninstall apps</span>
         </button>
         <button class="nav-item" data-view="settings">
-          <span class="nav-ico">⚙</span> Settings
+          <span class="nav-ico">⚙</span><span class="nav-label">Settings</span><kbd>,</kbd>
         </button>
       </nav>
 
@@ -67,6 +72,7 @@
       </div>
 
       <div class="sidebar-footer">
+        <div class="section-title"><span>Legend</span></div>
         <div class="legend" id="legend"></div>
       </div>
     </aside>
@@ -85,8 +91,8 @@
             <span class="stat-label">Files</span>
             <span class="stat-value" id="stat-files-value">—</span>
           </div>
-          <button class="ghost-btn" id="organize-btn" disabled>✨ Auto-organize</button>
-          <button class="primary-btn" id="rescan-btn" disabled>Rescan</button>
+          <button class="ghost-btn" id="organize-btn" disabled title="Let AI tidy the current folder">✨ Auto-organize</button>
+          <button class="primary-btn" id="rescan-btn" disabled title="Rescan (Ctrl+R)">↻ Rescan</button>
         </div>
       </header>
 
@@ -118,6 +124,7 @@
                 <div><span id="scan-dirs">0</span><small>folders</small></div>
                 <div><span id="scan-size">0 B</span><small>size</small></div>
               </div>
+              <p class="scan-rate"><span id="scan-elapsed">0.0s</span> · <span id="scan-rate">0</span> items/s</p>
               <button class="ghost-btn" id="scan-cancel">Cancel</button>
             </div>
           </div>
@@ -126,7 +133,7 @@
           <div class="scan-banner" id="scan-banner" hidden>
             <div class="scan-banner-spinner"></div>
             <span class="scan-banner-text">
-              Scanning… <b id="scan-banner-files">0</b> files · <b id="scan-banner-size">0 B</b><span id="scan-banner-reused"></span>
+              Scanning… <b id="scan-banner-files">0</b> files · <b id="scan-banner-size">0 B</b> · <span id="scan-banner-elapsed">0s</span><span id="scan-banner-reused"></span>
             </span>
             <button class="ghost-btn" id="scan-banner-cancel">Cancel</button>
           </div>
@@ -262,8 +269,9 @@
             <div class="chat-intro">
               <div class="chat-orb"></div>
               <h2>Organisation assistant</h2>
-              <p>Ask Gemini how to declutter and structure your drive. It sees your scan's
-                 aggregate stats and largest items — never file contents.</p>
+              <p>Ask <span id="assistant-provider-name">the AI</span> how to declutter and structure your drive.
+                 It sees your scan's aggregate stats and largest items — never file contents.</p>
+              <button class="provider-badge" id="assistant-provider" title="Change AI provider in Settings"></button>
               <div class="chat-suggestions">
                 <button data-prompt="What should I delete first to free up the most space?">What can I delete first?</button>
                 <button data-prompt="Suggest a clean folder structure for organising these files.">Suggest a folder structure</button>
@@ -273,6 +281,7 @@
           </div>
           <form class="chat-input" id="chat-form">
             <textarea id="chat-text" rows="1" placeholder="Ask about organising your drive…"></textarea>
+            <button type="button" class="ghost-btn" id="chat-clear" title="Start a new conversation">New chat</button>
             <button type="submit" class="primary-btn" id="chat-send">Send</button>
           </form>
         </div>
@@ -325,25 +334,65 @@
           <h2>Settings</h2>
 
           <div class="setting-card">
-            <h3>Gemini AI</h3>
-            <p class="setting-desc">Your key is stored locally and only used to call Google's Gemini API.
-               Get one at Google AI Studio.</p>
-            <label class="field">
-              <span>API key</span>
-              <div class="key-row">
-                <input type="password" id="gemini-key" placeholder="AIza…" autocomplete="off" />
-                <button type="button" class="mini-btn" id="toggle-key" title="Show/hide">👁</button>
+            <h3>AI provider</h3>
+            <p class="setting-desc">Choose which AI powers the assistant and auto-organize. Either way it only
+               sees aggregate stats and file names — never file contents.</p>
+            <div class="segmented" id="ai-provider-seg" role="tablist">
+              <button data-provider="chatgpt" role="tab">
+                <span class="seg-title">ChatGPT</span><span class="seg-sub">use your subscription</span>
+              </button>
+              <button data-provider="gemini" role="tab">
+                <span class="seg-title">Gemini</span><span class="seg-sub">Google API key</span>
+              </button>
+            </div>
+
+            <div class="provider-panel" data-provider-panel="chatgpt">
+              <div class="account-row" id="chatgpt-account">
+                <div class="account-avatar">⬡</div>
+                <div class="account-main">
+                  <div class="account-title" id="chatgpt-account-title">Not connected</div>
+                  <div class="account-sub" id="chatgpt-account-sub">Sign in with your ChatGPT Plus, Pro or Team account — no API key or extra billing.</div>
+                </div>
+                <div class="account-actions">
+                  <button class="primary-btn" id="chatgpt-login">Sign in with ChatGPT</button>
+                  <button class="ghost-btn" id="chatgpt-cancel" hidden>Cancel</button>
+                  <button class="ghost-btn danger-ghost" id="chatgpt-logout" hidden>Disconnect</button>
+                </div>
               </div>
-            </label>
-            <label class="field">
-              <span>Model</span>
-              <select id="gemini-model">
-                <option value="gemini-flash-latest">gemini-flash-latest (fast)</option>
-                <option value="gemini-flash-lite-latest">gemini-flash-lite-latest (lightest)</option>
-              </select>
-            </label>
-            <button class="primary-btn" id="save-ai">Save</button>
-            <span class="save-flash" id="ai-saved" hidden>Saved ✓</span>
+              <button class="link-btn" id="chatgpt-import">Already signed in to the Codex CLI? Import that login</button>
+              <label class="field">
+                <span>Model</span>
+                <input type="text" id="chatgpt-model" list="chatgpt-models" placeholder="gpt-5" spellcheck="false" />
+                <datalist id="chatgpt-models">
+                  <option value="gpt-5"></option>
+                  <option value="gpt-5-codex"></option>
+                  <option value="gpt-5.1"></option>
+                  <option value="gpt-5.1-codex"></option>
+                </datalist>
+              </label>
+            </div>
+
+            <div class="provider-panel" data-provider-panel="gemini">
+              <label class="field">
+                <span>API key <small>(get one free at Google AI Studio)</small></span>
+                <div class="key-row">
+                  <input type="password" id="gemini-key" placeholder="AIza…" autocomplete="off" />
+                  <button type="button" class="mini-btn" id="toggle-key" title="Show/hide">👁</button>
+                </div>
+              </label>
+              <label class="field">
+                <span>Model</span>
+                <select id="gemini-model">
+                  <option value="gemini-flash-latest">gemini-flash-latest (fast)</option>
+                  <option value="gemini-flash-lite-latest">gemini-flash-lite-latest (lightest)</option>
+                </select>
+              </label>
+            </div>
+
+            <div class="setting-actions">
+              <button class="primary-btn" id="save-ai">Save</button>
+              <span class="save-flash" id="ai-saved" hidden>Saved ✓</span>
+            </div>
           </div>
 
           <div class="setting-card">
@@ -359,6 +408,10 @@
 
           <div class="setting-card">
             <h3>Scanning &amp; performance</h3>
+            <label class="switch-row" id="fast-windows-row">
+              <span>Native fast scan (Windows) <small>(reads sizes straight from directory listings — several times faster)</small></span>
+              <input type="checkbox" id="fast-windows-scan" />
+            </label>
             <label class="switch-row">
               <span>Follow symbolic links <small>(off by default — avoids loops)</small></span>
               <input type="checkbox" id="follow-symlinks" />
@@ -421,7 +474,7 @@
       <div class="organize-body" id="organize-body">
         <div class="organize-loading" id="organize-loading">
           <div class="scan-spinner"></div>
-          <p>Gemini is planning a tidy folder structure…</p>
+          <p>The AI is planning a tidy folder structure…</p>
         </div>
         <div id="organize-plan" hidden></div>
       </div>

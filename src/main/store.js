@@ -13,8 +13,12 @@ class Store {
     this.filePath = filePath;
     this.data = {
       allowedFolders: [], // absolute paths the user has granted
+      aiProvider: 'gemini', // 'gemini' | 'chatgpt'
       geminiApiKey: '',
       geminiModel: 'gemini-flash-latest',
+      chatgptModel: 'gpt-5',
+      chatgptAuth: null, // OAuth tokens for "Sign in with ChatGPT" (never sent to the renderer)
+      fastWindowsScan: true, // native directory enumeration on Windows
       followSymlinks: false,
       // scan performance / behavior
       scanConcurrency: 48,
@@ -62,8 +66,15 @@ class Store {
   }
 
   getAll() {
-    // Never expose the raw API key length secret-ness; renderer decides masking.
-    return { ...this.data };
+    // OAuth tokens stay in the main process; the renderer only learns whether
+    // an account is connected and which one.
+    const { chatgptAuth, ...rest } = this.data;
+    return {
+      ...rest,
+      chatgptConnected: !!(chatgptAuth && chatgptAuth.access_token),
+      chatgptEmail: (chatgptAuth && chatgptAuth.email) || null,
+      chatgptPlan: (chatgptAuth && chatgptAuth.plan) || null,
+    };
   }
 
   addAllowedFolder(folder) {

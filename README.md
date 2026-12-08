@@ -2,8 +2,9 @@
 
 A modern, sandboxed **drive organiser** built with Electron. Scan your disks,
 watch your files bloom into a navigable **node graph** sized by weight and
-coloured by type, then declutter with confidence — with a **Gemini AI**
-assistant advising you on what to keep, archive, or delete.
+coloured by type, then declutter with confidence — with an **AI assistant**
+(your **ChatGPT subscription** or **Google Gemini**) advising you on what to keep,
+archive, or delete.
 
 Black-and-blue dashboard, smooth animations, and safety-first deletions (every
 removal goes to your system Trash, never a hard delete).
@@ -32,6 +33,11 @@ removal goes to your system Trash, never a hard delete).
   trend over time. Each entry shows a sparkline, the size delta since the last
   scan of that path, and a one-click rescan.
 - **🔍 Deep, fast, correct scanner** — engineered for large drives:
+  - **Native fast scan on Windows** — a tiny `FindFirstFileEx` enumerator
+    (compiled once, cached) reads sizes and timestamps straight from directory
+    listings instead of opening every file. ~**10× faster**: 440k files /
+    70k folders in ~6 s vs ~72 s with per-file `stat`. Falls back to the
+    portable scanner automatically if it can't start.
   - **Bounded-concurrency I/O** (a semaphore keeps many `readdir`/`stat` calls
     in flight without exhausting file descriptors) — dramatically faster on real
     drives where per-file latency dominates.
@@ -56,10 +62,12 @@ removal goes to your system Trash, never a hard delete).
 - **🗂 Largest files & duplicate finder** — instantly surface the biggest space
   hogs, and detect duplicate files (grouped by size + content fingerprint) with
   a one-click "reclaimable space" estimate.
-- **🤖 Gemini AI assistant** — chat with Google's Gemini about how to organise
-  your drive. It sees only *aggregate* stats and the *names* of your largest
+- **🤖 AI assistant (ChatGPT or Gemini)** — **sign in with your ChatGPT
+  Plus/Pro/Team account** (no API key, no extra billing; replies stream in
+  live), import an existing Codex CLI login, or use a Gemini API key. Chat
+  about how to organise your drive. It sees only *aggregate* stats and the *names* of your largest
   items — **never file contents**.
-- **✨ AI auto-organize (one click)** — Gemini proposes a tidy set of subfolders
+- **✨ AI auto-organize (one click)** — the AI proposes a tidy set of subfolders
   and assigns your loose files to them. You get a grouped **preview** with a
   checkbox per move, apply exactly what you want, and there's a **one-click undo**
   that moves everything back and removes the folders it created. Every proposed
@@ -98,6 +106,9 @@ src/
 │   ├── main.js           App lifecycle + all IPC handlers (sandbox-gated)
 │   ├── scanner.js        Recursive, cancellable scan + duplicate detection
 │   ├── gemini.js         Minimal Gemini REST client + privacy-safe summariser
+│   ├── chatgpt.js        "Sign in with ChatGPT" (OAuth PKCE) + streaming Responses client
+│   ├── win-fast-scan.js  Windows native fast scanner (drop-in for ScanSession)
+│   ├── win-fast-scan.ps1 FindFirstFileEx enumerator, compiled once to a cached DLL
 │   ├── system-tools.js   winget upgrades + Windows startup/uninstall management
 │   ├── parallel-scan.js  Worker-pool scanner (splits subtrees across threads)
 │   ├── scanner-worker.js Worker entry point for a single subtree scan
@@ -138,9 +149,28 @@ npm run dev     # launch with DevTools open
 
 ### Using the AI assistant
 
-1. Get a free API key from [Google AI Studio](https://aistudio.google.com/apikey).
-2. Open **Settings → Gemini AI**, paste your key, pick a model, and save.
-3. Head to **AI assistant** and ask away.
+Open **Settings → AI provider** and pick one:
+
+- **ChatGPT** — click **Sign in with ChatGPT**, finish the sign-in in your
+  browser, and you're done. Requests count against your ChatGPT plan's usage
+  (the same sign-in the open-source Codex CLI uses; if you're already signed in
+  to Codex you can import that login instead). Tokens are stored locally and
+  refreshed automatically; **Disconnect** forgets them.
+- **Gemini** — get a free API key from
+  [Google AI Studio](https://aistudio.google.com/apikey), paste it, pick a
+  model, and save.
+
+Then head to **AI assistant** and ask away.
+
+### Keyboard shortcuts
+
+| Keys | Action |
+| --- | --- |
+| `Ctrl` + `1`…`9` | Switch view (Graph, Treemap, Largest, History, Duplicates, Junk, AI, Updates, Startup) |
+| `Ctrl` + `,` | Settings |
+| `Ctrl` + `R` | Rescan the current folder |
+| `Backspace` / `Alt` + `↑` | Go up a folder |
+| `Esc` | Close dialog / cancel a running scan |
 
 ### Packaging
 
@@ -161,9 +191,11 @@ single "+N smaller items" node you can expand.
 ## Privacy
 
 Moondrive runs entirely on your machine. The only network calls it makes are to
-Google's Gemini API — and only when you use the assistant, sending only
-aggregate statistics and file/folder **names**, never contents. Your API key and
-granted-folder list are stored in a local JSON settings file.
+the AI provider you chose (OpenAI/ChatGPT or Google Gemini) — and only when you
+use the assistant or auto-organize, sending only aggregate statistics and
+file/folder **names**, never contents. Your API key, ChatGPT sign-in tokens and
+granted-folder list are stored in a local JSON settings file; the tokens never
+leave the main process.
 
 ## License
 

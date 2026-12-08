@@ -8,7 +8,9 @@ const fsp = fs.promises;
 
 const { ScanSession, findDuplicates, findJunk } = require('./scanner');
 const { ParallelScanSession } = require('./parallel-scan');
+const { WinFastScanSession } = require('./win-fast-scan');
 const gemini = require('./gemini');
+const chatgpt = require('./chatgpt');
 const { Store } = require('./store');
 const systemTools = require('./system-tools');
 
@@ -32,10 +34,15 @@ function createWindow() {
     height: 900,
     minWidth: 1024,
     minHeight: 680,
-    backgroundColor: '#070b18',
+    backgroundColor: '#050813',
     title: 'Moondrive',
     show: false,
-    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
+    // Draw our own title bar: the app's top bar doubles as the window drag
+    // region, and the native min/max/close buttons are tinted to match.
+    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
+    ...(process.platform !== 'darwin'
+      ? { titleBarOverlay: { color: '#060a17', symbolColor: '#9fb0d8', height: 52 } }
+      : {}),
     webPreferences: {
       preload: path.join(__dirname, '..', 'preload', 'preload.js'),
       contextIsolation: true,
@@ -79,6 +86,9 @@ function registerIpc() {
 
   ipcMain.handle('settings:set', (_e, { key, value }) => {
     const allowed = [
+      'aiProvider',
+      'chatgptModel',
+      'fastWindowsScan',
       'geminiApiKey',
       'geminiModel',
       'followSymlinks',
@@ -183,13 +193,30 @@ function registerIpc() {
       },
     };
 
-    const session = s.useWorkers
-      ? new ParallelScanSession(folderPath, { ...options, workers: 0 })
-      : new ScanSession(folderPath, options);
+    // Fastest available engine first: the native Windows enumerator (sizes come
+    // straight from the directory listing), then worker threads, then the
+    // portable async scanner. Fast rescan needs per-folder reuse, which only the
+    // portable scanner implements, so it keeps that path.
+    const useNative = process.platform === 'win32' && s.fastWindowsScan !== false && !previousTree;
+    const makePortable = () =>
+      s.useWorkers ? new ParallelScanSession(folderPath, { ...options, workers: 0 }) : new ScanSession(folderPath, options);
+    let session = useNative
+      ? new WinFastScanSession(folderPath, { ...options, cacheDir: app.getPath('userData') })
+      : makePortable();
     activeScan = session;
 
     try {
-      const result = await session.run();
+      let result;
+      try {
+        result = await session.run();
+      } catch (err) {
+        if (!(session instanceof WinFastScanSession) || session.cancelled) throw err;
+        // Native enumerator unavailable (e.g. PowerShell blocked) — fall back.
+        console.warn('[moondrive] fast scan failed, falling back:', err.message);
+        session = makePortable();
+        activeScan = session;
+        result = await session.run();
+      }
       lastScan = result;
       activeScan = null;
       store.addScanHistory({
@@ -235,8 +262,8 @@ function registerIpc() {
   // --- AI auto-organise ---------------------------------------------------
   ipcMain.handle('organize:propose', async (_e, folderPath) => {
     if (!lastScan) throw new Error('Run a scan first.');
-    const apiKey = store.get('geminiApiKey');
-    if (!apiKey) return { ok: false, error: 'Add your Gemini API key in Settings first.' };
+    const ready = aiReadyError();
+    if (ready) return { ok: false, error: ready };
 
     const folder = findNodeByPath(lastScan.root, folderPath) || lastScan.root;
     const files = (folder.children || []).filter((c) => c.type === 'file');
@@ -245,8 +272,7 @@ function registerIpc() {
     let plan;
     try {
       plan = await gemini.proposeOrganization({
-        apiKey,
-        model: store.get('geminiModel') || gemini.DEFAULT_MODEL,
+        generate: (args) => aiGenerate(args),
         folderName: folder.name || folderPath,
         files: files.map((f) => ({ name: f.name, category: f.category, size: f.size })),
       });
@@ -388,9 +414,9 @@ function registerIpc() {
   });
 
   // --- AI -----------------------------------------------------------------
-  ipcMain.handle('ai:ask', async (_e, { messages }) => {
-    const apiKey = store.get('geminiApiKey');
-    const model = store.get('geminiModel') || gemini.DEFAULT_MODEL;
+  ipcMain.handle('ai:ask', async (e, { messages, requestId }) => {
+    const ready = aiReadyError();
+    if (ready) return { ok: false, error: ready };
     const summary = gemini.buildScanSummary(lastScan);
 
     // Prepend the scan summary as context to the first user turn.
@@ -403,16 +429,50 @@ function registerIpc() {
     }
 
     try {
-      const text = await gemini.generate({
-        apiKey,
-        model,
+      const text = await aiGenerate({
         systemPrompt: gemini.SYSTEM_PROMPT,
         messages: withContext,
+        // Stream tokens to the chat as they arrive (ChatGPT supports this).
+        onDelta: (delta) => {
+          if (!e.sender.isDestroyed()) e.sender.send('ai:delta', { requestId, delta });
+        },
       });
       return { ok: true, text };
     } catch (err) {
       return { ok: false, error: err.message };
     }
+  });
+
+  // --- ChatGPT subscription sign-in --------------------------------------
+  ipcMain.handle('chatgpt:status', () => chatgpt.publicStatus(store.get('chatgptAuth')));
+  ipcMain.handle('chatgpt:login', async () => {
+    try {
+      const record = await chatgpt.login((url) => shell.openExternal(url));
+      store.set('chatgptAuth', record);
+      if (!store.get('aiProvider') || store.get('aiProvider') === 'gemini') store.set('aiProvider', 'chatgpt');
+      return { ok: true, ...chatgpt.publicStatus(record), settings: store.getAll() };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
+  ipcMain.handle('chatgpt:cancelLogin', () => {
+    chatgpt.cancelLogin();
+    return true;
+  });
+  ipcMain.handle('chatgpt:importCodex', () => {
+    try {
+      const record = chatgpt.importCodexAuth();
+      store.set('chatgptAuth', record);
+      store.set('aiProvider', 'chatgpt');
+      return { ok: true, ...chatgpt.publicStatus(record), settings: store.getAll() };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
+  ipcMain.handle('chatgpt:logout', () => {
+    store.set('chatgptAuth', null);
+    if (store.get('aiProvider') === 'chatgpt') store.set('aiProvider', 'gemini');
+    return { ok: true, settings: store.getAll() };
   });
 
   // --- System info --------------------------------------------------------
@@ -473,6 +533,43 @@ function registerIpc() {
     });
     if (result.canceled || !result.filePaths.length) return { canceled: true };
     return { canceled: false, dir: result.filePaths[0] };
+  });
+}
+
+// ---------------------------------------------------------------------------
+// AI provider dispatch
+// ---------------------------------------------------------------------------
+
+function aiProvider() {
+  return store.get('aiProvider') === 'chatgpt' ? 'chatgpt' : 'gemini';
+}
+
+/** Returns a user-facing error if the selected provider isn't configured. */
+function aiReadyError() {
+  if (aiProvider() === 'chatgpt') {
+    const rec = store.get('chatgptAuth');
+    return rec && rec.access_token ? null : 'Connect your ChatGPT account in Settings first.';
+  }
+  return store.get('geminiApiKey') ? null : 'Add your Gemini API key in Settings first.';
+}
+
+/** Generate text with whichever provider the user selected. */
+function aiGenerate({ systemPrompt, messages, onDelta }) {
+  if (aiProvider() === 'chatgpt') {
+    return chatgpt.generate({
+      getRecord: () => store.get('chatgptAuth'),
+      saveRecord: (r) => store.set('chatgptAuth', r),
+      model: store.get('chatgptModel') || chatgpt.DEFAULT_MODEL,
+      systemPrompt,
+      messages,
+      onDelta,
+    });
+  }
+  return gemini.generate({
+    apiKey: store.get('geminiApiKey'),
+    model: store.get('geminiModel') || gemini.DEFAULT_MODEL,
+    systemPrompt,
+    messages,
   });
 }
 

@@ -61,7 +61,20 @@ const api = {
   },
 
   ai: {
-    ask: (messages) => ipcRenderer.invoke('ai:ask', { messages }),
+    ask: (messages, requestId) => ipcRenderer.invoke('ai:ask', { messages, requestId }),
+    onDelta: (cb) => {
+      const listener = (_e, data) => cb(data);
+      ipcRenderer.on('ai:delta', listener);
+      return () => ipcRenderer.removeListener('ai:delta', listener);
+    },
+  },
+
+  chatgpt: {
+    status: () => ipcRenderer.invoke('chatgpt:status'),
+    login: () => ipcRenderer.invoke('chatgpt:login'),
+    cancelLogin: () => ipcRenderer.invoke('chatgpt:cancelLogin'),
+    importCodex: () => ipcRenderer.invoke('chatgpt:importCodex'),
+    logout: () => ipcRenderer.invoke('chatgpt:logout'),
   },
 
   organize: {
@@ -72,6 +85,7 @@ const api = {
   },
 
   system: {
+    platform: process.platform,
     info: () => ipcRenderer.invoke('system:info'),
   },
 

@@ -1,7 +1,7 @@
 {
   "name": "moondrive",
   "version": "1.0.0",
-  "description": "Moondrive — a sandboxed drive organizer that scans your disks, visualises files as a navigable node graph, and uses Gemini AI to help you clean up and organise your data.",
+  "description": "Moondrive — a sandboxed drive organizer that scans your disks, visualises files as a navigable node graph, and uses AI (Gemini or your ChatGPT subscription) to help you clean up and organise your data.",
   "main": "src/main/main.js",
   "author": "Moondrive",
   "license": "MIT",
@@ -19,16 +19,29 @@
       "assets/**/*",
       "package.json"
     ],
+    "asarUnpack": [
+      "src/main/win-fast-scan.ps1"
+    ],
     "directories": {
       "output": "release"
     },
-    "mac": { "category": "public.app-category.utilities" },
-    "win": { "target": "nsis" },
-    "linux": { "target": "AppImage", "category": "Utility" }
+    "mac": {
+      "category": "public.app-category.utilities"
+    },
+    "win": {
+      "target": "nsis"
+    },
+    "linux": {
+      "target": "AppImage",
+      "category": "Utility"
+    }
   },
   "devDependencies": {
     "electron": "^31.0.0",
     "electron-builder": "^24.13.3"
   },
-  "dependencies": {}
+  "dependencies": {},
+  "allowScripts": {
+    "electron@31.7.7": true
+  }
 }
