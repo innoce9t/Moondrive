@@ -118,6 +118,7 @@ src/
 └── renderer/             Sandboxed UI (no Node access)
     ├── index.html        Dashboard layout
     ├── styles.css        Black & blue theme + animations
+    ├── motion.js         GSAP animation layer (respects reduce-motion)
     ├── graph.js          Canvas force-directed node graph (MoonGraph)
     ├── treemap.js        Squarified treemap on canvas (MoonTreemap)
     └── renderer.js        App logic, views, navigation, AI chat
@@ -161,6 +162,15 @@ Open **Settings → AI provider** and pick one:
   model, and save.
 
 Then head to **AI assistant** and ask away.
+
+### Animations
+
+UI motion is powered by [GSAP](https://gsap.com) (bundled locally, works
+offline): an intro reveal, view transitions, staggered list rows, count-up
+stats, and spring-in dialogs and chat bubbles. By default it follows your
+system's reduce-motion setting (Windows: *Settings → Accessibility → Visual
+effects → Animation effects*). Override it under **Settings → Appearance →
+Animations**.
 
 ### Keyboard shortcuts
 

@@ -19,6 +19,7 @@ class Store {
       chatgptModel: 'gpt-5',
       chatgptAuth: null, // OAuth tokens for "Sign in with ChatGPT" (never sent to the renderer)
       fastWindowsScan: true, // native directory enumeration on Windows
+      motionPreference: 'system', // 'system' | 'on' | 'off' (UI animations)
       followSymlinks: false,
       // scan performance / behavior
       scanConcurrency: 48,

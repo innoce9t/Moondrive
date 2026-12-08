@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- Moondrive app icon: a glowing crescent moon on the navy brand tile,
+       with an orbiting node nodding to the file graph. -->
+  <defs>
+    <radialGradient id="tile" cx="32%" cy="26%" r="85%">
+      <stop offset="0" stop-color="#1d2f63"/>
+      <stop offset="0.55" stop-color="#0d1838"/>
+      <stop offset="1" stop-color="#050a1c"/>
+    </radialGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7aa8ff" stop-opacity="0.85"/>
+      <stop offset="0.5" stop-color="#3d7bff" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#3d7bff" stop-opacity="0.7"/>
+    </linearGradient>
+    <radialGradient id="moon" cx="36%" cy="30%" r="75%">
+      <stop offset="0" stop-color="#f4f8ff"/>
+      <stop offset="0.45" stop-color="#8db4ff"/>
+      <stop offset="1" stop-color="#2e6bff"/>
+    </radialGradient>
+    <radialGradient id="halo" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#3d7bff" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#3d7bff" stop-opacity="0"/>
+    </radialGradient>
+    <mask id="crescent">
+      <rect width="1024" height="1024" fill="#fff"/>
+      <circle cx="640" cy="388" r="232" fill="#000"/>
+    </mask>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="18" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+
+  <!-- tile -->
+  <rect x="48" y="48" width="928" height="928" rx="216" fill="url(#tile)"/>
+  <rect x="48" y="48" width="928" height="928" rx="216" fill="none" stroke="url(#rim)" stroke-width="10"/>
+
+  <!-- halo + orbit -->
+  <circle cx="512" cy="512" r="380" fill="url(#halo)"/>
+  <ellipse cx="512" cy="540" rx="350" ry="118" fill="none" stroke="#57a5ff" stroke-opacity="0.45"
+           stroke-width="14" transform="rotate(-18 512 540)"/>
+
+  <!-- crescent moon -->
+  <g filter="url(#glow)">
+    <circle cx="500" cy="512" r="268" fill="url(#moon)" mask="url(#crescent)"/>
+  </g>
+
+  <!-- orbiting node -->
+  <circle cx="826" cy="420" r="46" fill="#34e0ff" filter="url(#glow)"/>
+  <circle cx="826" cy="420" r="20" fill="#e9fbff"/>
+</svg>

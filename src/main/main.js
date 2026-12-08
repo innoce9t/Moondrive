@@ -36,6 +36,8 @@ function createWindow() {
     minHeight: 680,
     backgroundColor: '#050813',
     title: 'Moondrive',
+    // Taskbar / window icon in dev; packaged builds also embed it via electron-builder.
+    icon: path.join(__dirname, '..', '..', 'assets', process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
     show: false,
     // Draw our own title bar: the app's top bar doubles as the window drag
     // region, and the native min/max/close buttons are tinted to match.
@@ -61,6 +63,9 @@ function createWindow() {
     mainWindow = null;
   });
 }
+
+// Windows groups taskbar entries and notifications by this id; match the build appId.
+if (process.platform === 'win32') app.setAppUserModelId('com.moondrive.app');
 
 app.whenReady().then(() => {
   store = new Store(path.join(app.getPath('userData'), 'moondrive-settings.json'));
@@ -89,6 +94,7 @@ function registerIpc() {
       'aiProvider',
       'chatgptModel',
       'fastWindowsScan',
+      'motionPreference',
       'geminiApiKey',
       'geminiModel',
       'followSymlinks',

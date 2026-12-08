@@ -5,6 +5,7 @@
   <meta http-equiv="Content-Security-Policy"
         content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self';" />
   <title>Moondrive</title>
+  <link rel="icon" type="image/svg+xml" href="../../assets/icon.svg" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -12,9 +13,7 @@
     <!-- ================= Sidebar ================= -->
     <aside class="sidebar">
       <div class="brand">
-        <div class="brand-mark">
-          <span class="moon"></span>
-        </div>
+        <img class="brand-logo" src="../../assets/icon.svg" alt="" width="42" height="42" />
         <div class="brand-text">
           <h1>Moondrive</h1>
           <p>drive organiser</p>
@@ -396,6 +395,18 @@
           </div>
 
           <div class="setting-card">
+            <h3>Appearance</h3>
+            <label class="field">
+              <span>Animations <small id="motion-system-note"></small></span>
+              <select id="motion-pref">
+                <option value="system">Follow system setting</option>
+                <option value="on">Always on</option>
+                <option value="off">Off</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="setting-card">
             <h3>Node graph</h3>
             <label class="field">
               <span>Spacing from center <small>(how far nodes orbit the hub)</small></span>
@@ -511,6 +522,9 @@
     </div>
   </div>
 
+  <!-- GSAP is bundled locally (CSP allows only 'self'; the app works offline). -->
+  <script src="../../node_modules/gsap/dist/gsap.min.js"></script>
+  <script src="motion.js"></script>
   <script src="graph.js"></script>
   <script src="treemap.js"></script>
   <script src="renderer.js"></script>

@@ -27,6 +27,15 @@ const state = {
 let graph = null;
 let treemap = null;
 
+// GSAP motion layer (src/renderer/motion.js). Optional: everything works without it.
+const motion = () => window.Motion || null;
+function animateRows(viewName) {
+  const m = motion();
+  if (!m) return;
+  const view = document.querySelector(`.view[data-view="${viewName}"]`);
+  if (view) m.rows(view.querySelectorAll('.data-table tr, .history-card, .dupe-group, .junk-group'));
+}
+
 // ------------------------------------------------------------
 // Utilities
 // ------------------------------------------------------------
@@ -77,6 +86,7 @@ function confirmModal({ title, body, confirmText = 'Confirm', danger = true }) {
     confirmBtn.textContent = confirmText;
     confirmBtn.className = danger ? 'danger-btn' : 'primary-btn';
     backdrop.hidden = false;
+    if (motion()) motion().modalIn(backdrop);
 
     const cleanup = (result) => {
       backdrop.hidden = true;
@@ -159,6 +169,10 @@ async function init() {
   bindAppsProgress();
   bindAiStream();
   hydrateSettings();
+  if (motion()) {
+    motion().setPreference(state.settings.motionPreference);
+    motion().intro();
+  }
 }
 
 function buildLegend() {
@@ -358,6 +372,7 @@ async function startScan(folderPath) {
   updateTopStats();
   renderCurrentFolder();
   renderLargest();
+  if (motion() && !result.cancelled) motion().scanDone();
 
   const skipped = result.stats.errors ? ` · ${formatNumber(result.stats.errors)} skipped` : '';
   const reused = result.stats.reused ? ` · ${formatNumber(result.stats.reused)} folders reused` : '';
@@ -370,8 +385,13 @@ async function startScan(folderPath) {
 
 function updateTopStats() {
   if (!state.scan) return;
-  $('#stat-total-value').textContent = formatBytes(state.scan.stats.totalSize);
-  $('#stat-files-value').textContent = formatNumber(state.scan.stats.files);
+  if (motion()) {
+    motion().count($('#stat-total-value'), state.scan.stats.totalSize, formatBytes);
+    motion().count($('#stat-files-value'), state.scan.stats.files, formatNumber);
+  } else {
+    $('#stat-total-value').textContent = formatBytes(state.scan.stats.totalSize);
+    $('#stat-files-value').textContent = formatNumber(state.scan.stats.files);
+  }
 }
 
 // ------------------------------------------------------------
@@ -499,6 +519,7 @@ function showDetails(data) {
   $('#details-empty').hidden = true;
   $('#details-content').hidden = false;
   populateDetailsFields('details', data);
+  if (motion()) motion().pop($('#details-content'), { from: 'right' });
 
   const isReal = !!data.path && !data._group && !data._synthetic;
   $('#details-enter').hidden = !(data.type === 'dir');
@@ -520,6 +541,7 @@ function showTmDetails(data) {
   $('#tm-details-empty').hidden = true;
   $('#tm-details-content').hidden = false;
   populateDetailsFields('tm-details', data);
+  if (motion()) motion().pop($('#tm-details-content'), { from: 'right' });
   const isReal = !!data.path && !data._synthetic;
   $('#tm-details-enter').hidden = !(data.type === 'dir');
   $('#tm-details-reveal').hidden = !isReal;
@@ -687,6 +709,7 @@ async function findDuplicates() {
     const groups = await md.scan.duplicates();
     state.duplicates = groups;
     renderDuplicates();
+    animateRows('duplicates');
   } catch (e) {
     toast(e.message, 'error');
   } finally {
@@ -871,6 +894,7 @@ function createMessage(role, { error = false } = {}) {
   }
   log.appendChild(msg);
   log.scrollTop = log.scrollHeight;
+  if (motion()) motion().pop(msg);
   return { msg, bubble };
 }
 
@@ -901,7 +925,10 @@ function autoGrow(el) {
 function setProviderUI(provider) {
   state.pendingProvider = provider;
   $$('#ai-provider-seg button').forEach((b) => b.classList.toggle('active', b.dataset.provider === provider));
+  const changed = state.shownProvider && state.shownProvider !== provider;
+  state.shownProvider = provider;
   $$('.provider-panel').forEach((p) => (p.hidden = p.dataset.providerPanel !== provider));
+  if (changed && motion()) motion().pop($(`[data-provider-panel="${provider}"]`));
 }
 
 function renderChatgptAccount() {
@@ -981,6 +1008,11 @@ function hydrateSettings() {
   $('#chatgpt-model').value = s.chatgptModel || 'gpt-5';
   renderChatgptAccount();
   $('#fast-windows-scan').checked = s.fastWindowsScan !== false;
+  $('#motion-pref').value = ['on', 'off'].includes(s.motionPreference) ? s.motionPreference : 'system';
+  const sysReduce = motion() && motion().systemReduce;
+  $('#motion-system-note').textContent = sysReduce
+    ? '(your system has animation effects turned off)'
+    : '(your system allows animation)';
   $('#fast-windows-row').hidden = md.system.platform !== 'win32';
   $('#gemini-key').value = s.geminiApiKey || '';
   // Coerce any previously-stored (now-removed) model to a valid option.
@@ -1033,6 +1065,7 @@ async function checkUpdates() {
     const res = await md.winget.list();
     state.updates = res;
     renderUpdates();
+    animateRows('updates');
   } catch (e) {
     toast(e.message, 'error');
   } finally {
@@ -1176,6 +1209,7 @@ async function refreshStartup() {
     const res = await md.startup.list();
     state.startup = res;
     renderStartup();
+    animateRows('startup');
   } catch (e) {
     toast(e.message, 'error');
   } finally {
@@ -1368,6 +1402,7 @@ function promptModal({ title, body, value = '', confirmText = 'Save' }) {
     input.value = value;
     $('#prompt-confirm').textContent = confirmText;
     backdrop.hidden = false;
+    if (motion()) motion().modalIn(backdrop);
     setTimeout(() => { input.focus(); input.select(); }, 30);
 
     const cleanup = (result) => {
@@ -1395,6 +1430,7 @@ function promptModal({ title, body, value = '', confirmText = 'Save' }) {
 async function loadHistory() {
   state.history = await md.history.list();
   renderHistory();
+  animateRows('history');
 }
 
 function renderHistory() {
@@ -1493,6 +1529,7 @@ async function refreshApps() {
   try {
     state.apps = await md.apps.list();
     renderApps();
+    animateRows('apps');
   } catch (e) {
     toast(e.message, 'error');
   } finally {
@@ -1616,6 +1653,7 @@ async function findJunkFiles() {
   try {
     state.junk = await md.scan.junk();
     renderJunk();
+    animateRows('junk');
   } catch (e) {
     toast(e.message, 'error');
   } finally {
@@ -1711,6 +1749,7 @@ async function openOrganize() {
   const folder = currentFolder();
   const backdrop = $('#organize-backdrop');
   backdrop.hidden = false;
+    if (motion()) motion().modalIn(backdrop);
   $('#organize-loading').hidden = false;
   $('#organize-plan').hidden = true;
   $('#organize-apply').hidden = true;
@@ -1836,7 +1875,13 @@ function closeOrganize() {
 // ------------------------------------------------------------
 function switchView(view) {
   $$('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
+  const prev = $('.view.active');
   $$('.view').forEach((v) => v.classList.toggle('active', v.dataset.view === view));
+  const next = $(`.view[data-view="${view}"]`);
+  if (motion() && next && next !== prev) {
+    motion().viewIn(next);
+    animateRows(view);
+  }
   if (view === 'largest') renderLargest();
   if (view === 'duplicates' && !state.duplicates) $('#dupes-summary').textContent = 'Click “Find duplicates” to scan for repeated files.';
   if (view === 'junk' && !state.junk) $('#junk-summary').textContent = 'Click “Scan for junk” to find caches, temp files and build artifacts.';
@@ -1951,6 +1996,14 @@ function bindUI() {
   $('#chatgpt-cancel').addEventListener('click', () => md.chatgpt.cancelLogin());
   $('#chatgpt-import').addEventListener('click', chatgptImport);
   $('#chatgpt-logout').addEventListener('click', chatgptLogout);
+  $('#motion-pref').addEventListener('change', async (e) => {
+    state.settings = await md.settings.set('motionPreference', e.target.value);
+    if (motion()) {
+      motion().setPreference(e.target.value);
+      motion().viewIn($('.view.active'));
+    }
+    toast('Animation setting saved', 'info', 1600);
+  });
   $('#fast-windows-scan').addEventListener('change', async (e) => {
     state.settings = await md.settings.set('fastWindowsScan', e.target.checked);
     toast('Scan setting saved', 'info', 1600);
