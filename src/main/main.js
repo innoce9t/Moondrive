@@ -107,6 +107,7 @@ if (!gotLock) {
 
 app.on('before-quit', () => {
   isQuitting = true;
+  systemTools.killAllWinget(); // don't leave winget running as an orphan
 });
 
 app.whenReady().then(() => {
@@ -1067,6 +1068,8 @@ env = { ELECTRON_RUN_AS_NODE = "1" }`;
   // --- Package updates (winget) ------------------------------------------
   ipcMain.handle('winget:available', () => systemTools.wingetAvailable());
   ipcMain.handle('winget:list', () => systemTools.wingetListUpgrades());
+  ipcMain.handle('winget:cancelList', () => systemTools.wingetCancelList());
+  ipcMain.handle('winget:others', () => systemTools.wingetOthers());
   ipcMain.handle('winget:upgrade', (_e, ids) =>
     systemTools.wingetUpgrade(
       ids,

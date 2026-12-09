@@ -133,28 +133,119 @@ function parseWingetUpgrade(raw) {
   return items;
 }
 
-async function wingetListUpgrades() {
-  const avail = await wingetAvailable();
-  if (!avail.supported) return { supported: false, reason: avail.reason, items: [] };
+/**
+ * Run a command and collect its output, killing the WHOLE process tree on
+ * timeout or cancel. (execFile's timeout only kills the direct child — with
+ * cmd.exe in front, winget would be left running as an orphan.)
+ */
+function runTree(cmd, args, { timeout = 60000, signal } = {}) {
+  return new Promise((resolve) => {
+    const child = spawn(cmd, args, { windowsHide: true });
+    let stdout = '';
+    let stderr = '';
+    let reason = null;
+    const stop = (why) => {
+      if (reason) return;
+      reason = why;
+      killTree(child);
+    };
+    const timer = setTimeout(() => stop('timeout'), timeout);
+    if (signal) signal.onCancel = () => stop('cancelled');
+    child.stdout.on('data', (d) => (stdout += d));
+    child.stderr.on('data', (d) => (stderr += d));
+    child.on('error', (e) => {
+      clearTimeout(timer);
+      resolve({ code: 1, stdout, stderr: e.message, reason });
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      resolve({ code: reason ? 1 : code, stdout, stderr, reason });
+    });
+  });
+}
 
-  // Run through cmd with `chcp 65001` so winget emits UTF-8 that Node decodes
-  // correctly regardless of the machine's default console code page.
-  const res = await run(
-    'cmd.exe',
-    ['/d', '/s', '/c', 'chcp 65001 >nul & winget upgrade --include-unknown --accept-source-agreements --disable-interactivity'],
-    { timeout: 120000 }
-  );
-  let items = parseWingetUpgrade(res.stdout || '');
-  // Fallback: some winget builds reject --disable-interactivity; retry without it.
-  if (!items.length && /--disable-interactivity|unexpected argument|Unrecognized/i.test(res.stdout + res.stderr)) {
-    const res2 = await run(
-      'cmd.exe',
-      ['/d', '/s', '/c', 'chcp 65001 >nul & winget upgrade --include-unknown --accept-source-agreements'],
-      { timeout: 120000 }
-    );
-    items = parseWingetUpgrade(res2.stdout || '');
+let listJob = null; // { promise, signal } — one listing at a time, shared
+
+async function wingetListUpgrades() {
+  if (listJob) return listJob.promise; // a check is already running: share it
+  const signal = {};
+  const promise = (async () => {
+    const avail = await wingetAvailable();
+    if (!avail.supported) return { supported: false, reason: avail.reason, items: [] };
+    const list = (extra) =>
+      runTree('cmd.exe', ['/d', '/s', '/c', `chcp 65001 >nul & winget upgrade --include-unknown --accept-source-agreements${extra}`], {
+        timeout: 180000,
+        signal,
+      });
+    // Run through cmd with `chcp 65001` so winget emits UTF-8 that Node decodes
+    // correctly regardless of the machine's default console code page.
+    const res = await list(' --disable-interactivity');
+    if (res.reason) return { supported: true, items: [], [res.reason]: true };
+    let items = parseWingetUpgrade(res.stdout || '');
+    // Fallback: some winget builds reject --disable-interactivity; retry without it.
+    if (!items.length && /--disable-interactivity|unexpected argument|Unrecognized/i.test(res.stdout + res.stderr)) {
+      const res2 = await list('');
+      if (res2.reason) return { supported: true, items: [], [res2.reason]: true };
+      items = parseWingetUpgrade(res2.stdout || '');
+    }
+    return { supported: true, items };
+  })();
+  listJob = { promise, signal };
+  try {
+    return await promise;
+  } finally {
+    listJob = null;
   }
-  return { supported: true, items };
+}
+
+/** Stop a running "check for updates". */
+function wingetCancelList() {
+  if (listJob && listJob.signal.onCancel) listJob.signal.onCancel();
+  return { ok: !!listJob };
+}
+
+/**
+ * Other winget processes on this machine (not started by Moondrive). winget
+ * handles one install at a time, so these make our check or upgrade wait.
+ */
+async function wingetOthers() {
+  if (!IS_WIN) return [];
+  const res = await run(
+    'powershell.exe',
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      `Get-CimInstance Win32_Process -Filter "Name='winget.exe'" | Select-Object ProcessId, ParentProcessId, CreationDate, CommandLine | ConvertTo-Json -Compress`,
+    ],
+    { timeout: 15000 }
+  );
+  let rows = [];
+  try {
+    rows = parsePsJson(res.stdout);
+  } catch (e) {
+    return [];
+  }
+  const mine = new Set([process.pid]);
+  if (listJob && listJob.pid) mine.add(listJob.pid);
+  return (Array.isArray(rows) ? rows : [rows])
+    .filter((r) => r && r.CommandLine)
+    .map((r) => {
+      const cmd = String(r.CommandLine).replace(/^"[^"]+"\s*|^\S+\s+/, '').trim();
+      const verb = (cmd.match(/^(install|upgrade|uninstall|source|list|search)\b/i) || [])[1] || 'task';
+      const id = (cmd.match(/--id\s+("?)([^\s"]+)\1/i) || [])[2] || '';
+      const started = r.CreationDate ? new Date(String(r.CreationDate).replace(/\/Date\((\d+)\)\//, '$1') * 1 || r.CreationDate) : null;
+      return { pid: r.ProcessId, verb: verb.toLowerCase(), id, cmd, started: started && !isNaN(started) ? started.getTime() : null };
+    });
+}
+
+/** Called when Moondrive quits: don't leave winget children behind. */
+function killAllWinget() {
+  wingetCancelList();
+  if (upgradeJob) {
+    upgradeJob.stopAll = true;
+    killTree(upgradeJob.child);
+  }
 }
 
 /**
@@ -643,6 +734,10 @@ module.exports = {
   wingetUpgrade,
   wingetCancel,
   wingetCancelAll,
+  wingetCancelList,
+  runTree, // exported for testing
+  wingetOthers,
+  killAllWinget,
   wingetPhase, // exported for testing
   explainWingetFailure, // exported for testing
   parseWingetUpgrade, // exported for testing

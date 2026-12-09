@@ -1391,22 +1391,63 @@ function unsupportedRow(table, icon, message) {
   tbody.innerHTML = `<tr><td colspan="6"><div class="unsupported-notice"><div class="un-ico">${icon}</div><p>${message}</p></div></td></tr>`;
 }
 
+let updatesChecking = false;
+
 async function checkUpdates() {
   const btn = $('#check-updates');
-  btn.disabled = true;
-  btn.textContent = 'Checking…';
+  if (updatesChecking) {
+    // The button reads "Cancel" while a check runs.
+    btn.disabled = true;
+    btn.textContent = 'Cancelling…';
+    md.winget.cancelList();
+    return;
+  }
+  updatesChecking = true;
+  btn.textContent = 'Cancel';
+  const started = Date.now();
   $('#updates-summary').textContent = 'Querying winget for available upgrades…';
+  $('#updates-wait').hidden = true;
+  // If winget is slow, say why: usually another winget install holds it.
+  const slow = setInterval(() => updatesWaitNotice(started), 6000);
   try {
     const res = await md.winget.list();
-    state.updates = res;
-    renderUpdates();
-    animateRows('updates');
+    if (res && (res.cancelled || res.timeout)) {
+      $('#updates-summary').textContent = res.timeout
+        ? 'winget didn’t answer within 3 minutes. Another winget task may be running — try again when it finishes.'
+        : 'Check cancelled.';
+      if (!state.updates) state.updates = null;
+    } else {
+      state.updates = res;
+      renderUpdates();
+      animateRows('updates');
+    }
   } catch (e) {
     toast(e.message, 'error');
   } finally {
+    clearInterval(slow);
+    updatesChecking = false;
+    $('#updates-wait').hidden = true;
     btn.disabled = false;
     btn.textContent = 'Check for updates';
   }
+}
+
+async function updatesWaitNotice(started) {
+  if (!updatesChecking) return;
+  const secs = Math.round((Date.now() - started) / 1000);
+  const others = (await md.winget.others().catch(() => [])) || [];
+  if (!updatesChecking) return;
+  // Our own check shows up as "upgrade --include-unknown" without an --id.
+  const blocking = others.filter((o) => o.id || o.verb === 'install' || o.verb === 'uninstall');
+  const box = $('#updates-wait');
+  box.hidden = false;
+  box.innerHTML = blocking.length
+    ? `<b>Waiting for winget (${secs}s).</b> winget runs one task at a time, and ${blocking.length === 1 ? 'another task is' : `${blocking.length} other tasks are`} running:
+       <ul>${blocking
+         .map((o) => `<li>${escapeHtml(o.verb)} <code>${escapeHtml(o.id || o.cmd.slice(0, 60))}</code>${o.started ? ` · started ${escapeHtml(new Date(o.started).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))}` : ''}</li>`)
+         .join('')}</ul>
+       This check continues when ${blocking.length === 1 ? 'it finishes' : 'they finish'}, or press Cancel.`
+    : `<b>Still checking (${secs}s).</b> winget can be slow while it refreshes its package list.`;
 }
 
 function renderUpdates() {

@@ -110,6 +110,8 @@ const api = {
   winget: {
     available: () => ipcRenderer.invoke('winget:available'),
     list: () => ipcRenderer.invoke('winget:list'),
+    cancelList: () => ipcRenderer.invoke('winget:cancelList'),
+    others: () => ipcRenderer.invoke('winget:others'),
     upgrade: (ids) => ipcRenderer.invoke('winget:upgrade', ids),
     cancel: (id) => ipcRenderer.invoke('winget:cancel', id),
     cancelAll: () => ipcRenderer.invoke('winget:cancelAll'),
