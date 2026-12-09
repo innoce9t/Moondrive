@@ -479,35 +479,113 @@ function mergeStats(target, src, largestCap = 200) {
  * first + last 64KB for candidate groups. Full-file hashing is avoided to
  * keep it responsive on large drives.
  */
-async function findDuplicates(tree, { maxGroups = 100 } = {}) {
+/**
+ * Find duplicate files in an already-scanned tree.
+ *
+ * Files are grouped by size, then fingerprinted (size + first/last 64 KB;
+ * files up to 128 KB are hashed in full). All disk reads are asynchronous so
+ * the app never freezes, and the work is bounded:
+ *  - files under `minSize` (1 KB) are skipped (they free almost no space),
+ *  - size groups are checked biggest-potential-saving first,
+ *  - it stops after `timeBudgetMs` and reports a partial result.
+ */
+const VERIFY_MAX = 16 * 1024 * 1024;
+
+async function findDuplicates(tree, {
+  maxGroups = 100,
+  minSize = 1024,
+  timeBudgetMs = 60000,
+  concurrency = 16,
+  onProgress,
+  isCancelled = () => false,
+} = {}) {
+  const started = Date.now();
   const bySize = new Map();
-  (function collect(node) {
+  const stack = [tree];
+  while (stack.length) {
+    const node = stack.pop();
     if (node.type === 'file') {
-      if (node.size > 0) {
-        if (!bySize.has(node.size)) bySize.set(node.size, []);
-        bySize.get(node.size).push(node);
+      if (node.size >= minSize && node.path) {
+        let g = bySize.get(node.size);
+        if (!g) bySize.set(node.size, (g = []));
+        g.push(node);
       }
     } else if (node.children) {
-      for (const c of node.children) collect(c);
+      for (const c of node.children) stack.push(c);
     }
-  })(tree);
+  }
 
-  const candidateGroups = [...bySize.values()].filter((g) => g.length > 1);
+  const groups = [...bySize.values()]
+    .filter((g) => g.length > 1)
+    .sort((x, y) => y[0].size * (y.length - 1) - x[0].size * (x.length - 1));
+  const candidates = groups.reduce((n, g) => n + g.length, 0);
+
   const results = [];
+  let checked = 0;
+  let found = 0;
+  let partial = false;
+  let lastReport = 0;
+  const report = (force) => {
+    const now = Date.now();
+    if (onProgress && (force || now - lastReport > 250)) {
+      lastReport = now;
+      onProgress({ checked, candidates, found });
+    }
+  };
+  report(true);
 
-  for (const group of candidateGroups) {
+  // One shared pool of workers over all candidate files (biggest potential
+  // saving first), so a slow file (e.g. one antivirus is scanning) never
+  // holds up the rest.
+  const queue = [];
+  groups.forEach((g, gi) => g.forEach((file) => queue.push({ file, gi })));
+  const hashes = new Map(); // file -> hash
+  let next = 0;
+  const worker = async () => {
+    while (next < queue.length) {
+      if (isCancelled() || Date.now() - started > timeBudgetMs) {
+        partial = true;
+        return;
+      }
+      const { file } = queue[next++];
+      try {
+        hashes.set(file, await partialHash(file.path, file.size));
+      } catch (e) {
+        // unreadable/locked — skip it
+      }
+      checked++;
+      report(false);
+    }
+  };
+  await Promise.all(Array.from({ length: concurrency }, worker));
+
+  for (const group of groups) {
     const byHash = new Map();
     for (const file of group) {
-      let h;
-      try {
-        h = await partialHash(file.path, file.size);
-      } catch (e) {
-        continue;
-      }
-      if (!byHash.has(h)) byHash.set(h, []);
-      byHash.get(h).push(file);
+      const h = hashes.get(file);
+      if (!h) continue;
+      let list = byHash.get(h);
+      if (!list) byHash.set(h, (list = []));
+      list.push(file);
     }
-    for (const [, files] of byHash) {
+    for (let files of byHash.values()) {
+      // Fingerprints sample large files; confirm matches up to 16 MB by
+      // hashing them in full (bigger ones keep the sampled match).
+      if (files.length > 1 && files[0].size > 128 * 1024 && files[0].size <= VERIFY_MAX && Date.now() - started < timeBudgetMs) {
+        const byFull = new Map();
+        for (const f of files) {
+          let h;
+          try {
+            h = await fullHash(f.path);
+          } catch (e) {
+            continue;
+          }
+          let list = byFull.get(h);
+          if (!list) byFull.set(h, (list = []));
+          list.push(f);
+        }
+        files = [...byFull.values()].sort((x, y) => y.length - x.length)[0] || [];
+      }
       if (files.length > 1) {
         results.push({
           size: files[0].size,
@@ -517,10 +595,20 @@ async function findDuplicates(tree, { maxGroups = 100 } = {}) {
         });
       }
     }
+    if (onProgress) found = results.length;
   }
+  report(true);
 
-  results.sort((a, b) => b.wasted - a.wasted);
-  return results.slice(0, maxGroups);
+  results.sort((x, y) => y.wasted - x.wasted);
+  return {
+    groups: results.slice(0, maxGroups),
+    totalGroups: results.length,
+    checked,
+    candidates,
+    partial,
+    minSize,
+    ms: Date.now() - started,
+  };
 }
 
 /**
@@ -612,34 +700,43 @@ function findJunk(tree) {
   return { groups: list, totalSize, totalCount };
 }
 
-function partialHash(filePath, size) {
+/** Content fingerprint: size + whole file (<=128 KB) or first, middle and last 64 KB. Fully async. */
+/** Hash a whole file (streamed). */
+function fullHash(filePath) {
   return new Promise((resolve, reject) => {
-    const CHUNK = 64 * 1024;
     const hash = crypto.createHash('sha1');
-    hash.update(String(size));
-    if (size <= CHUNK * 2) {
-      const stream = fs.createReadStream(filePath);
-      stream.on('data', (d) => hash.update(d));
-      stream.on('end', () => resolve(hash.digest('hex')));
-      stream.on('error', reject);
-      return;
-    }
-    // Read head + tail
-    const fd = fs.openSync(filePath, 'r');
-    try {
-      const head = Buffer.alloc(CHUNK);
-      const tail = Buffer.alloc(CHUNK);
-      fs.readSync(fd, head, 0, CHUNK, 0);
-      fs.readSync(fd, tail, 0, CHUNK, size - CHUNK);
-      hash.update(head);
-      hash.update(tail);
-      resolve(hash.digest('hex'));
-    } catch (e) {
-      reject(e);
-    } finally {
-      fs.closeSync(fd);
-    }
+    fs.createReadStream(filePath, { highWaterMark: 1024 * 1024 })
+      .on('data', (d) => hash.update(d))
+      .on('end', () => resolve(hash.digest('hex')))
+      .on('error', reject);
   });
+}
+
+async function partialHash(filePath, size) {
+  const CHUNK = 64 * 1024;
+  const hash = crypto.createHash('sha1');
+  hash.update(String(size));
+  const fh = await fsp.open(filePath, 'r');
+  try {
+    if (size <= CHUNK * 2) {
+      const buf = Buffer.alloc(size);
+      await fh.read(buf, 0, size, 0);
+      hash.update(buf);
+    } else {
+      const head = Buffer.alloc(CHUNK);
+      const mid = Buffer.alloc(CHUNK);
+      const tail = Buffer.alloc(CHUNK);
+      await fh.read(head, 0, CHUNK, 0);
+      await fh.read(mid, 0, CHUNK, Math.floor(size / 2) - CHUNK / 2);
+      await fh.read(tail, 0, CHUNK, size - CHUNK);
+      hash.update(head);
+      hash.update(mid);
+      hash.update(tail);
+    }
+    return hash.digest('hex');
+  } finally {
+    await fh.close();
+  }
 }
 
 module.exports = {

@@ -29,6 +29,12 @@ const api = {
     openSaved: (folderPath) => ipcRenderer.invoke('scan:openSaved', folderPath),
     savedList: () => ipcRenderer.invoke('scan:savedList'),
     duplicates: () => ipcRenderer.invoke('scan:duplicates'),
+    duplicatesCancel: () => ipcRenderer.invoke('scan:duplicatesCancel'),
+    onDuplicatesProgress: (cb) => {
+      const listener = (_e, data) => cb(data);
+      ipcRenderer.on('scan:duplicatesProgress', listener);
+      return () => ipcRenderer.removeListener('scan:duplicatesProgress', listener);
+    },
     junk: () => ipcRenderer.invoke('scan:junk'),
     getChildren: (folderPath) => ipcRenderer.invoke('scan:getChildren', folderPath),
     onProgress: (cb) => {

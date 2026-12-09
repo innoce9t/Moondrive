@@ -93,6 +93,11 @@
     <main class="main">
       <!-- Top bar -->
       <header class="topbar">
+        <button class="folder-switch" id="folder-switch" title="The folder Moondrive is working on — click to switch">
+          <span class="fs-label">Folder</span>
+          <span class="fs-name" id="folder-switch-name">Choose a folder</span>
+          <span class="fs-caret">▾</span>
+        </button>
         <div class="breadcrumbs" id="breadcrumbs"></div>
         <div class="topbar-actions">
           <div class="stat-pill" id="stat-total">
@@ -253,6 +258,7 @@
             <button class="ghost-btn" id="largest-trash-selected" disabled>Trash selected</button>
           </div>
         </div>
+<div class="target-line" data-target-line></div>
         <div class="table-wrap"><table class="data-table" id="largest-table"><tbody></tbody></table></div>
       </section>
 
@@ -265,6 +271,7 @@
             <button class="ghost-btn" id="dupes-trash-selected" disabled>Trash selected</button>
           </div>
         </div>
+<div class="target-line" data-target-line></div>
         <div id="dupes-summary" class="dupes-summary"></div>
         <div class="table-wrap"><div id="dupes-list"></div></div>
       </section>
@@ -278,6 +285,7 @@
             <button class="ghost-btn" id="junk-trash-selected" disabled>Trash selected</button>
           </div>
         </div>
+<div class="target-line" data-target-line></div>
         <div id="junk-summary" class="dupes-summary"></div>
         <div class="table-wrap"><div id="junk-list"></div></div>
       </section>
@@ -528,6 +536,9 @@
   </div>
 
   <!-- GSAP is bundled locally (CSP allows only 'self'; the app works offline). -->
+
+  <!-- Folder switcher menu (anchored to #folder-switch) -->
+  <div class="folder-menu" id="folder-menu" role="menu" hidden></div>
 
   <!-- Floating "Ask AI" pill + chat panel (Ctrl+J) -->
   <div class="ai-pill" id="ai-pill" role="button" tabindex="0"

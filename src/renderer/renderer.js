@@ -178,6 +178,7 @@ async function init() {
   // Reopen the last scan from disk instead of making the user rescan.
   await refreshSavedScans();
   await openSavedScan(null, { quiet: true });
+  renderActiveFolder();
 }
 
 function buildLegend() {
@@ -198,10 +199,12 @@ async function renderFolderLists() {
   const folders = await md.sandbox.list();
   const makeChip = (f, withScan) => {
     const div = document.createElement('div');
-    div.className = 'folder-chip';
+    const isActive = withScan && activeFolder() && samePath(f, activeFolder());
+    div.className = `folder-chip${isActive ? ' active' : ''}`;
     div.innerHTML = `
       ${withScan && savedScanFor(f) ? '<span class="fc-saved" title="Saved scan available"></span>' : ''}
       <span class="fc-name" title="${escapeHtml(f)}${withScan ? (savedScanFor(f) ? ' — click to open the saved scan' : ' — click to scan') : ''}">${escapeHtml(basename(f) || f)}</span>
+      ${isActive ? '<span class="fc-active" title="Duplicates, Junk, Largest files and the graph use this folder">in use</span>' : ''}
       ${withScan ? '<button class="fc-scan" title="Rescan this folder">↻</button>' : ''}
       <button class="fc-remove" title="Remove access">✕</button>`;
     if (withScan) {
@@ -443,6 +446,7 @@ function applyScanResult(result) {
   $('#empty-state').classList.add('hidden');
   $('#rescan-btn').disabled = false;
   $('#organize-btn').disabled = false;
+  renderActiveFolder();
   updateTopStats();
   renderCurrentFolder();
   renderLargest();
@@ -470,6 +474,7 @@ function setScanningUI(on, folderPath) {
     const el = $(id);
     if (el) el.disabled = on || (!state.scan && id !== '#find-dupes' && id !== '#find-junk');
   });
+  renderActiveFolder();
   if (!on) renderLargest();
   else {
     $('#largest-table').querySelector('tbody').innerHTML =
@@ -521,7 +526,7 @@ async function openSavedScan(folderPath, { quiet = false } = {}) {
 }
 
 /** Folder click: open its saved scan if there is one, otherwise scan it. */
-async function openFolder(folderPath) {
+async function openFolder(folderPath, { stay = false } = {}) {
   if (state.scanning) {
     // Saved results can't be shown while the graph is filling in; queue a scan
     // only if there's nothing saved to open later.
@@ -529,9 +534,92 @@ async function openFolder(folderPath) {
     else startScan(folderPath);
     return;
   }
-  switchView('graph');
+  if (!stay) switchView('graph');
   if (savedScanFor(folderPath) && (await openSavedScan(folderPath, { quiet: true }))) return;
   startScan(folderPath);
+}
+
+// ---- Active folder: what every folder-based tool works on -------------------
+function activeFolder() {
+  return state.scan && state.scan.root ? state.scan.root.path : null;
+}
+
+/** Topbar switcher label, "Working on" lines and sidebar highlight. */
+function renderActiveFolder() {
+  const p = activeFolder();
+  const btn = $('#folder-switch');
+  $('#folder-switch-name').textContent = p ? basename(p) || p : 'Choose a folder';
+  btn.classList.toggle('empty', !p);
+  btn.classList.toggle('scanning', !!state.scanning);
+  btn.title = p ? `Working on ${p} — click to switch folder` : 'Choose a folder to work on';
+  const info = (() => {
+    if (!p) return 'No folder selected yet.';
+    if (state.scanning) return `<b>${escapeHtml(basename(p) || p)}</b> <span class="tl-path">${escapeHtml(p)}</span> · scanning now…`;
+    const when = state.scan.savedAt ? `scan from ${timeAgo(state.scan.savedAt)}` : 'just scanned';
+    return `<b>${escapeHtml(basename(p) || p)}</b> <span class="tl-path">${escapeHtml(p)}</span> · ${when} · ${formatNumber(state.scan.stats.files)} files · ${formatBytes(state.scan.stats.totalSize)}`;
+  })();
+  $$('[data-target-line]').forEach((el) => {
+    el.innerHTML = `<span class="tl-label">Working on</span> ${info} <button class="link-btn tl-change">Change folder</button>`;
+    el.querySelector('.tl-change').addEventListener('click', (e) => {
+      e.stopPropagation();
+      openFolderMenu(e.currentTarget);
+    });
+  });
+  renderFolderLists();
+}
+
+async function openFolderMenu(anchor) {
+  const menu = $('#folder-menu');
+  if (!menu.hidden && menu._anchor === anchor) return closeFolderMenu();
+  const folders = await md.sandbox.list();
+  const active = activeFolder();
+  const items = folders.map((f) => {
+    const saved = savedScanFor(f);
+    const isActive = active && samePath(f, active);
+    const status = isActive && state.scanning
+      ? 'Scanning now…'
+      : saved
+      ? `Saved ${timeAgo(saved.savedAt)} · ${formatBytes(saved.totalSize || 0)} · ${formatNumber(saved.files || 0)} files`
+      : 'Not scanned yet — click to scan';
+    return `
+      <button class="fm-item${isActive ? ' active' : ''}" role="menuitem" data-path="${escapeHtml(f)}">
+        <span class="fm-check">${isActive ? '✓' : ''}</span>
+        <span class="fm-text">
+          <span class="fm-name">${escapeHtml(basename(f) || f)}${saved ? '<span class="fc-saved"></span>' : ''}</span>
+          <span class="fm-sub">${escapeHtml(f)}</span>
+          <span class="fm-sub">${status}</span>
+        </span>
+      </button>`;
+  });
+  menu.innerHTML = `
+    <div class="fm-head">Work on folder</div>
+    ${items.join('') || '<div class="fm-empty">No folders yet.</div>'}
+    <button class="fm-add" role="menuitem">＋ Add a folder…</button>`;
+  menu.hidden = false;
+  menu._anchor = anchor;
+  const r = anchor.getBoundingClientRect();
+  const w = menu.offsetWidth;
+  menu.style.left = `${Math.min(Math.max(8, r.left), innerWidth - w - 8)}px`;
+  menu.style.top = `${r.bottom + 6}px`;
+  if (motion()) motion().pop(menu, { from: 'top' });
+  menu.querySelectorAll('.fm-item').forEach((b) =>
+    b.addEventListener('click', () => {
+      closeFolderMenu();
+      const p = b.dataset.path;
+      if (active && samePath(p, active)) return;
+      openFolder(p, { stay: true });
+    })
+  );
+  menu.querySelector('.fm-add').addEventListener('click', () => {
+    closeFolderMenu();
+    pickFolder();
+  });
+}
+
+function closeFolderMenu() {
+  const menu = $('#folder-menu');
+  menu.hidden = true;
+  menu._anchor = null;
 }
 
 function updateTopStats() {
@@ -853,18 +941,29 @@ function buildExtCat() {
 async function findDuplicates() {
   if (!state.scan) { toast('Run a scan first', 'info'); return; }
   const btn = $('#find-dupes');
-  btn.disabled = true;
-  btn.textContent = 'Scanning…';
-  $('#dupes-summary').textContent = 'Comparing files by size and content fingerprint…';
+  if (state.dupesRunning) {
+    md.scan.duplicatesCancel(); // the button doubles as Stop while running
+    return;
+  }
+  state.dupesRunning = true;
+  btn.textContent = 'Stop';
+  $('#dupes-summary').textContent = 'Grouping files by size…';
+  const off = md.scan.onDuplicatesProgress((p) => {
+    const pct = p.candidates ? Math.round((p.checked / p.candidates) * 100) : 100;
+    $('#dupes-summary').textContent =
+      `Comparing content of same-size files… ${formatNumber(p.checked)} / ${formatNumber(p.candidates)} (${pct}%)`;
+  });
   try {
-    const groups = await md.scan.duplicates();
-    state.duplicates = groups;
+    const res = await md.scan.duplicates();
+    state.duplicates = res.groups;
+    state.duplicatesMeta = res;
     renderDuplicates();
     animateRows('duplicates');
   } catch (e) {
     toast(e.message, 'error');
   } finally {
-    btn.disabled = false;
+    off();
+    state.dupesRunning = false;
     btn.textContent = 'Find duplicates';
   }
 }
@@ -873,9 +972,15 @@ function renderDuplicates() {
   const list = $('#dupes-list');
   const groups = state.duplicates || [];
   const wasted = groups.reduce((s, g) => s + g.wasted, 0);
+  const meta = state.duplicatesMeta;
+  const note = meta
+    ? ` · checked ${formatNumber(meta.checked)} files over ${formatBytes(meta.minSize)}${
+        meta.partial ? ` (stopped early — the biggest candidates were checked first; ${formatNumber(meta.candidates - meta.checked)} left)` : ''
+      }`
+    : '';
   $('#dupes-summary').textContent = groups.length
-    ? `${groups.length} duplicate groups · about ${formatBytes(wasted)} reclaimable`
-    : 'No duplicates found. 🎉';
+    ? `${meta && meta.totalGroups > groups.length ? `Top ${groups.length} of ${formatNumber(meta.totalGroups)}` : groups.length} duplicate groups · about ${formatBytes(wasted)} reclaimable${note}`
+    : `No duplicates found. 🎉${note}`;
   list.innerHTML = '';
   groups.forEach((g) => {
     const div = document.createElement('div');
@@ -2452,6 +2557,11 @@ function bindUI() {
   // largest / dupes
   $('#largest-trash-selected').addEventListener('click', trashSelectedLargest);
   $('#find-dupes').addEventListener('click', findDuplicates);
+  $('#folder-switch').addEventListener('click', (e) => openFolderMenu(e.currentTarget));
+  document.addEventListener('click', (e) => {
+    if (!$('#folder-menu').hidden && !e.target.closest('#folder-menu, #folder-switch, .tl-change')) closeFolderMenu();
+  });
+  window.addEventListener('resize', closeFolderMenu);
   $('#dupes-trash-selected').addEventListener('click', trashSelectedDupes);
 
   // updates (winget)
@@ -2569,6 +2679,10 @@ function bindUI() {
   document.addEventListener('keydown', (e) => {
     const modalOpen = !$('#modal-backdrop').hidden || !$('#prompt-backdrop').hidden || !$('#organize-backdrop').hidden;
     if (e.key === 'Escape') {
+      if (!$('#folder-menu').hidden) {
+        closeFolderMenu();
+        return;
+      }
       if (!$('#ai-panel').hidden && modalOpen === false) {
         toggleAiPanel(false);
         return;

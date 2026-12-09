@@ -827,6 +827,7 @@ input[type="checkbox"] { accent-color: var(--blue); width: 16px; height: 16px; c
    Floating "Ask AI" pill + assistant panel (Ctrl+J)
    ============================================================ */
 .ai-pill {
+  white-space: nowrap; width: max-content;
   position: fixed; left: calc(50% + 132px); bottom: 22px; transform: translateX(-50%);
   z-index: 140; display: inline-flex; align-items: center; gap: 9px;
   padding: 10px 14px 10px 16px; border-radius: 999px; cursor: pointer;
@@ -951,3 +952,64 @@ body:has(.modal-backdrop:not([hidden])) .ai-pill { display: none; }
 .hg-chip small { color: var(--text-faint); }
 .hg-chip em { font-style: normal; font-size: 10px; padding: 0 5px; border-radius: 4px; background: rgba(61,123,255,0.18); color: var(--blue-bright); }
 .hg-cat { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+
+/* ============================================================
+   Active folder: topbar switcher, menu, "Working on" lines
+   ============================================================ */
+.folder-switch {
+  -webkit-app-region: no-drag; display: inline-flex; align-items: center; gap: 8px;
+  padding: 6px 10px 6px 12px; border-radius: 10px; cursor: pointer; max-width: 260px;
+  background: linear-gradient(135deg, rgba(61,123,255,0.28), rgba(123,107,255,0.18));
+  border: 1px solid var(--stroke-strong); color: var(--text); font-size: 13px;
+  box-shadow: 0 0 18px rgba(46,107,255,0.25); transition: box-shadow 0.15s, border-color 0.15s;
+}
+.folder-switch:hover { box-shadow: 0 0 24px rgba(46,107,255,0.45); border-color: var(--blue-bright); }
+.folder-switch .fs-label { font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.1em; color: var(--text-dim); }
+.folder-switch .fs-name { font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder-switch .fs-caret { color: var(--text-dim); font-size: 10px; }
+.folder-switch.empty { background: rgba(30,44,84,0.5); box-shadow: none; }
+.folder-switch.empty .fs-name { color: var(--text-dim); font-weight: 500; }
+.folder-switch.scanning .fs-name::after { content: ' · scanning'; color: var(--cyan); font-weight: 500; }
+.topbar .breadcrumbs { flex: 1; margin-left: -6px; }
+/* The switcher already names the root folder; only show crumbs once you drill in. */
+.topbar .breadcrumbs:has(> .crumb:only-child) { visibility: hidden; }
+
+.folder-menu {
+  position: fixed; z-index: 160; width: 340px; max-height: 60vh; overflow-y: auto; padding: 6px;
+  border-radius: 14px; background: rgba(9,14,32,0.97); backdrop-filter: blur(16px);
+  border: 1px solid var(--stroke-strong); box-shadow: 0 20px 60px rgba(0,0,0,0.6);
+}
+.folder-menu[hidden] { display: none; }
+.fm-head { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.1em; color: var(--text-faint); padding: 8px 10px 6px; }
+.fm-item, .fm-add {
+  width: 100%; display: flex; gap: 10px; align-items: flex-start; text-align: left; padding: 9px 10px;
+  border-radius: 10px; border: 1px solid transparent; background: transparent; color: var(--text); cursor: pointer;
+}
+.fm-item:hover, .fm-add:hover { background: rgba(61,123,255,0.1); }
+.fm-item.active { background: rgba(61,123,255,0.16); border-color: var(--stroke-strong); }
+.fm-check { width: 14px; color: var(--blue-bright); font-weight: 700; padding-top: 1px; }
+.fm-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.fm-name { font-weight: 650; font-size: 13px; display: inline-flex; gap: 7px; align-items: center; }
+.fm-sub { font-size: 11px; color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fm-add { color: var(--blue-bright); font-size: 12.5px; margin-top: 4px; border-top: 1px solid var(--stroke); border-radius: 0 0 10px 10px; }
+.fm-empty { padding: 10px; color: var(--text-faint); font-size: 12px; }
+
+.target-line {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: -4px 0 10px;
+  padding: 8px 12px; border-radius: 10px; font-size: 12.5px; color: var(--text-dim);
+  background: rgba(61,123,255,0.08); border: 1px solid var(--stroke);
+}
+.target-line b { color: var(--text); }
+.target-line .tl-label { font-size: 10px; text-transform: uppercase; letter-spacing: 0.1em; color: var(--blue-bright); margin-right: 2px; }
+.target-line .tl-path { color: var(--text-faint); font-size: 11.5px; }
+.target-line .tl-change { margin-left: auto; }
+
+.folder-chip.active {
+  border-color: var(--blue-bright); background: rgba(61,123,255,0.16);
+  box-shadow: inset 3px 0 0 var(--blue-bright), 0 0 16px rgba(46,107,255,0.2);
+}
+.folder-chip.active .fc-name { color: #fff; font-weight: 650; }
+.fc-active {
+  flex-shrink: 0; font-size: 9.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em;
+  padding: 2px 6px; border-radius: 5px; background: rgba(61,123,255,0.25); color: var(--blue-bright);
+}

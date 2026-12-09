@@ -293,9 +293,26 @@ function registerIpc() {
     return { ok: true, path: node.path, children: (node.children || []).map(shallowNode) };
   });
 
-  ipcMain.handle('scan:duplicates', async () => {
+  // Runs async in the background (no blocking reads), reporting progress.
+  let dupesRun = null;
+  ipcMain.handle('scan:duplicates', async (e) => {
     if (!lastScan) throw new Error('Run a scan first.');
-    return findDuplicates(lastScan.root);
+    if (dupesRun) dupesRun.cancelled = true; // a new request replaces the old one
+    const run = (dupesRun = { cancelled: false });
+    const scanRoot = lastScan.root;
+    try {
+      return await findDuplicates(scanRoot, {
+        isCancelled: () => run.cancelled || !lastScan || lastScan.root !== scanRoot,
+        onProgress: (p) => {
+          if (!e.sender.isDestroyed()) e.sender.send('scan:duplicatesProgress', p);
+        },
+      });
+    } finally {
+      if (dupesRun === run) dupesRun = null;
+    }
+  });
+  ipcMain.handle('scan:duplicatesCancel', () => {
+    if (dupesRun) dupesRun.cancelled = true;
   });
 
   ipcMain.handle('scan:junk', async () => {
