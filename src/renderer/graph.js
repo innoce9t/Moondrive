@@ -165,6 +165,16 @@ class MoonGraph {
     this.view.x = px - wx * this.view.scale;
     this.view.y = py - wy * this.view.scale;
   }
+  /** Select the node for `path` (if it's shown on its own); returns its data or null. */
+  selectByPath(p) {
+    const key = String(p || '').toLowerCase();
+    const node = this.nodes.find((n) => n !== this.hub && n.data && String(n.data.path || '').toLowerCase() === key);
+    if (!node) return null;
+    this.selected = node;
+    this.onSelect(node.data);
+    return node.data;
+  }
+
   zoomIn() { this.zoomBy(1.2); }
   zoomOut() { this.zoomBy(1 / 1.2); }
   resetView() { this.view = { x: 0, y: 0, scale: 1 }; }

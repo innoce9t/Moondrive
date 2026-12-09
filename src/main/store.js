@@ -13,8 +13,14 @@ class Store {
     this.filePath = filePath;
     this.data = {
       allowedFolders: [], // absolute paths the user has granted
+      aiProvider: 'gemini', // 'gemini' | 'chatgpt'
       geminiApiKey: '',
       geminiModel: 'gemini-flash-latest',
+      chatgptModel: '', // '' = auto (the account's top model)
+      chatgptModels: [], // cached [{slug, name, description}] for the connected account
+      chatgptAuth: null, // OAuth tokens for "Sign in with ChatGPT" (never sent to the renderer)
+      fastWindowsScan: true, // native directory enumeration on Windows
+      motionPreference: 'system', // 'system' | 'on' | 'off' (UI animations)
       followSymlinks: false,
       // scan performance / behavior
       scanConcurrency: 48,
@@ -25,7 +31,14 @@ class Store {
       useWorkers: false,
       watchDrive: false,
       graphSpacing: 1, // node-graph orbit distance multiplier
+      savedScans: {}, // resolvedPath -> { path, savedAt, files, totalSize, bytes } (scan cache index)
+      lastOpenedScan: null, // folder whose saved scan is restored on launch
       scanHistory: [], // [{ path, timestamp, files, dirs, totalSize, byCategory }]
+      keepInTray: true, // closing the window hides to the tray so schedules keep running
+      startWithWindows: false,
+      trayHintShown: false,
+      scanSchedules: [], // [{ id, path, schedule, lastRun, nextRun, lastResult, lastOk }]
+      backups: [], // [{ id, name, source, dest, keep, skipCaches, schedule, lastRun, nextRun, lastResult, lastOk }]
     };
     this._load();
   }
@@ -62,8 +75,15 @@ class Store {
   }
 
   getAll() {
-    // Never expose the raw API key length secret-ness; renderer decides masking.
-    return { ...this.data };
+    // OAuth tokens stay in the main process; the renderer only learns whether
+    // an account is connected and which one.
+    const { chatgptAuth, ...rest } = this.data;
+    return {
+      ...rest,
+      chatgptConnected: !!(chatgptAuth && chatgptAuth.access_token),
+      chatgptEmail: (chatgptAuth && chatgptAuth.email) || null,
+      chatgptPlan: (chatgptAuth && chatgptAuth.plan) || null,
+    };
   }
 
   addAllowedFolder(folder) {
@@ -86,8 +106,9 @@ class Store {
   addScanHistory(record) {
     this.data.scanHistory = this.data.scanHistory || [];
     this.data.scanHistory.unshift(record);
-    if (this.data.scanHistory.length > 50) {
-      this.data.scanHistory = this.data.scanHistory.slice(0, 50);
+    // Grouped per folder in the UI, so keep a longer timeline.
+    if (this.data.scanHistory.length > 150) {
+      this.data.scanHistory = this.data.scanHistory.slice(0, 150);
     }
     this._save();
     return this.data.scanHistory;

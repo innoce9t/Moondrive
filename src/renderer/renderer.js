@@ -27,6 +27,15 @@ const state = {
 let graph = null;
 let treemap = null;
 
+// GSAP motion layer (src/renderer/motion.js). Optional: everything works without it.
+const motion = () => window.Motion || null;
+function animateRows(viewName) {
+  const m = motion();
+  if (!m) return;
+  const view = document.querySelector(`.view[data-view="${viewName}"]`);
+  if (view) m.rows(view.querySelectorAll('.data-table tr, .history-card, .dupe-group, .junk-group'));
+}
+
 // ------------------------------------------------------------
 // Utilities
 // ------------------------------------------------------------
@@ -77,6 +86,7 @@ function confirmModal({ title, body, confirmText = 'Confirm', danger = true }) {
     confirmBtn.textContent = confirmText;
     confirmBtn.className = danger ? 'danger-btn' : 'primary-btn';
     backdrop.hidden = false;
+    if (motion()) motion().modalIn(backdrop);
 
     const cleanup = (result) => {
       backdrop.hidden = true;
@@ -133,6 +143,7 @@ function renderMarkdown(text) {
 // Init
 // ------------------------------------------------------------
 async function init() {
+  document.body.classList.add(`platform-${md.system.platform}`);
   state.settings = await md.settings.getAll();
   state.system = await md.system.info();
 
@@ -154,9 +165,20 @@ async function init() {
   bindScanProgress();
   bindScanPartial();
   bindDriveChanged();
+  md.scan.onSaved(() => refreshSavedScans()); // a finished scan was written to disk
   bindWingetProgress();
   bindAppsProgress();
+  bindAiStream();
   hydrateSettings();
+  $('#app-version').textContent = `Moondrive v${state.system.version}`;
+  if (motion()) {
+    motion().setPreference(state.settings.motionPreference);
+    motion().intro();
+  }
+  // Reopen the last scan from disk instead of making the user rescan.
+  await refreshSavedScans();
+  await openSavedScan(null, { quiet: true });
+  renderActiveFolder();
 }
 
 function buildLegend() {
@@ -177,12 +199,21 @@ async function renderFolderLists() {
   const folders = await md.sandbox.list();
   const makeChip = (f, withScan) => {
     const div = document.createElement('div');
-    div.className = 'folder-chip';
+    const isActive = withScan && activeFolder() && samePath(f, activeFolder());
+    div.className = `folder-chip${isActive ? ' active' : ''}`;
     div.innerHTML = `
-      <span class="fc-name" title="${f}">${basename(f) || f}</span>
-      ${withScan ? '<button class="fc-scan" title="Scan this folder">◎</button>' : ''}
+      ${withScan && savedScanFor(f) ? '<span class="fc-saved" title="Saved scan available"></span>' : ''}
+      <span class="fc-name" title="${escapeHtml(f)}${withScan ? (savedScanFor(f) ? ' — click to open the saved scan' : ' — click to scan') : ''}">${escapeHtml(basename(f) || f)}</span>
+      ${isActive ? '<span class="fc-active" title="Duplicates, Junk, Largest files and the graph use this folder">in use</span>' : ''}
+      ${withScan ? '<button class="fc-scan" title="Rescan this folder">↻</button>' : ''}
       <button class="fc-remove" title="Remove access">✕</button>`;
-    if (withScan) div.querySelector('.fc-scan').addEventListener('click', () => startScan(f));
+    if (withScan) {
+      div.querySelector('.fc-name').addEventListener('click', () => openFolder(f));
+      div.querySelector('.fc-scan').addEventListener('click', () => {
+        if (!state.scanning) switchView('graph');
+        startScan(f);
+      });
+    }
     div.querySelector('.fc-remove').addEventListener('click', async () => {
       await md.sandbox.removeFolder(f);
       renderFolderLists();
@@ -216,7 +247,10 @@ async function pickFolder() {
     confirmText: 'Scan',
     danger: false,
   });
-  if (doScan) startScan(res.folder);
+  if (doScan) {
+    switchView('graph');
+    startScan(res.folder);
+  }
 }
 
 async function grantRoot() {
@@ -229,12 +263,37 @@ async function grantRoot() {
 // ------------------------------------------------------------
 // Scanning
 // ------------------------------------------------------------
+// Elapsed time + throughput shown while a scan runs.
+const scanClock = { start: 0, timer: null, items: 0 };
+function startScanClock() {
+  scanClock.start = performance.now();
+  scanClock.items = 0;
+  clearInterval(scanClock.timer);
+  const tick = () => {
+    const secs = (performance.now() - scanClock.start) / 1000;
+    $('#scan-elapsed').textContent = `${secs.toFixed(1)}s`;
+    $('#scan-banner-elapsed').textContent = `${secs.toFixed(0)}s`;
+    $('#ss-elapsed').textContent = `${secs.toFixed(0)}s`;
+    $('#scan-rate').textContent = formatNumber(Math.round(scanClock.items / Math.max(secs, 0.1)));
+  };
+  tick();
+  scanClock.timer = setInterval(tick, 200);
+}
+function stopScanClock() {
+  clearInterval(scanClock.timer);
+  scanClock.timer = null;
+  return (performance.now() - scanClock.start) / 1000;
+}
+
 function bindScanProgress() {
   md.scan.onProgress((p) => {
+    scanClock.items = (p.files || 0) + (p.dirs || 0);
     $('#scan-files').textContent = formatNumber(p.files);
     $('#scan-dirs').textContent = formatNumber(p.dirs);
     $('#scan-size').textContent = formatBytes(p.totalSize);
-    // keep the compact live banner in sync too
+    // keep the compact live banner + sidebar status card in sync too
+    $('#ss-files').textContent = formatNumber(p.files);
+    $('#ss-size').textContent = formatBytes(p.totalSize);
     $('#scan-banner-files').textContent = formatNumber(p.files);
     $('#scan-banner-size').textContent = formatBytes(p.totalSize);
     if (p.reused) $('#scan-banner-reused').textContent = ` · ${formatNumber(p.reused)} folders reused`;
@@ -248,9 +307,6 @@ function bindScanPartial() {
     if (!state.scanning || !state.scan || state.scan.root.path !== rootPath) return;
     state.scan.root.children.push(child);
     state.scan.root.size += child.size;
-    // Reveal the live-filling graph: swap the blocking overlay for a slim banner.
-    $('#scan-overlay').hidden = true;
-    $('#scan-banner').hidden = false;
     scheduleLiveRefresh();
   });
 }
@@ -276,9 +332,58 @@ function scheduleLiveRefresh() {
   }, 220);
 }
 
+/**
+ * Scans run in the background: the sidebar status card shows progress on every
+ * page, so the user can keep using the rest of the app. The graph fills in live
+ * as top-level folders finish.
+ */
+let scanToken = 0;
+// Folders waiting to be scanned. Scans run one at a time: two scans of
+// the same physical disk in parallel are slower than back-to-back, and the
+// graph shows one folder at a time anyway.
+const scanQueue = [];
+
+function samePath(a, b) {
+  return normPath(a) === normPath(b);
+}
+
+/** Start a scan now, or queue it behind the running one. */
 async function startScan(folderPath) {
-  switchView('graph');
+  if (state.scanning) {
+    if (samePath(state.scan && state.scan.root.path, folderPath) || scanQueue.some((p) => samePath(p, folderPath))) {
+      toast(`${basename(folderPath) || folderPath} is already scanning or queued`, 'info');
+      return;
+    }
+    scanQueue.push(folderPath);
+    renderScanQueue();
+    toast(`Queued ${basename(folderPath) || folderPath} — it starts when the current scan finishes`, 'info', 3200);
+    return;
+  }
+  return runScan(folderPath);
+}
+
+function renderScanQueue() {
+  const el = $('#ss-queue');
+  if (!el) return;
+  el.hidden = !scanQueue.length;
+  el.innerHTML = scanQueue.length
+    ? `Next: ${scanQueue
+        .map((p, i) => `<span class="ss-q-item" title="${escapeHtml(p)}">${escapeHtml(basename(p) || p)}<span class="ss-q-x" data-i="${i}" role="button" title="Remove from queue">✕</span></span>`)
+        .join('')}`
+    : '';
+}
+
+function runNextQueued() {
+  const next = scanQueue.shift();
+  renderScanQueue();
+  if (next) runScan(next);
+}
+
+async function runScan(folderPath) {
+  const token = ++scanToken;
   $('#empty-state').classList.add('hidden');
+  $('#saved-banner').hidden = true;
+  $('#drive-changed').hidden = true;
 
   // Live root the graph renders into while the scan streams subtrees in.
   const liveRoot = {
@@ -297,53 +402,234 @@ async function startScan(folderPath) {
   state.scanning = true;
   renderBreadcrumbs();
   graph.setFolder(liveRoot);
-
-  const overlay = $('#scan-overlay');
-  overlay.hidden = false;
-  $('#scan-banner').hidden = true;
-  $('#scan-title').textContent = 'Scanning…';
-  $('#scan-path').textContent = folderPath;
-  $('#scan-files').textContent = '0';
-  $('#scan-dirs').textContent = '0';
-  $('#scan-size').textContent = '0 B';
-  $('#scan-banner-reused').textContent = '';
+  setScanningUI(true, folderPath);
+  startScanClock();
 
   const result = await md.scan.start(folderPath);
+  if (token !== scanToken) return; // superseded by a newer scan
+  const elapsed = stopScanClock();
   state.scanning = false;
-  overlay.hidden = true;
-  $('#scan-banner').hidden = true;
+  setScanningUI(false);
 
   if (!result.ok) {
     toast(result.error || 'Scan failed', 'error', 5000);
     state.scan = null;
+    state.navStack = [];
+    renderBreadcrumbs();
+    $('#rescan-btn').disabled = true;
     $('#empty-state').classList.remove('hidden');
+    runNextQueued();
     return;
   }
 
-  // Authoritative final result (sorted, complete).
-  result.root.children = result.children;
-  state.scan = { root: result.root, stats: result.stats };
-  state.navStack = [result.root];
-  $('#rescan-btn').disabled = false;
-  $('#organize-btn').disabled = false;
-
-  updateTopStats();
-  renderCurrentFolder();
-  renderLargest();
+  applyScanResult(result);
+  if (motion() && !result.cancelled) motion().scanDone();
 
   const skipped = result.stats.errors ? ` · ${formatNumber(result.stats.errors)} skipped` : '';
   const reused = result.stats.reused ? ` · ${formatNumber(result.stats.reused)} folders reused` : '';
   toast(
-    `Scanned ${formatNumber(result.stats.files)} files · ${formatBytes(result.stats.totalSize)}${skipped}${reused}`,
+    `${result.cancelled ? 'Scan cancelled — showing partial results: ' : `Scanned ${basename(folderPath) || folderPath}: `}${formatNumber(result.stats.files)} files · ${formatBytes(result.stats.totalSize)} in ${elapsed.toFixed(1)}s${skipped}${reused}`,
     'success',
     4200
   );
+  runNextQueued();
+}
+
+/** Load a finished (or saved) scan result into the UI. */
+function applyScanResult(result) {
+  result.root.children = result.children;
+  state.scan = { root: result.root, stats: result.stats, savedAt: result.savedAt || null };
+  state.navStack = [result.root];
+  state.duplicates = null;
+  state.junk = null;
+  $('#empty-state').classList.add('hidden');
+  $('#rescan-btn').disabled = false;
+  renderActiveFolder();
+  updateTopStats();
+  renderCurrentFolder();
+  renderLargest();
+  if ($('.view.active') && $('.view.active').dataset.view === 'treemap') switchView('treemap');
+}
+
+/** Toggle every bit of UI that depends on whether a scan is running. */
+function setScanningUI(on, folderPath) {
+  setTimeout(() => typeof renderFolderTree === 'function' && renderFolderTree(), 0);
+  $('#scan-overlay').hidden = true; // never block: progress lives in the sidebar card
+  $('#scan-banner').hidden = !on;
+  const card = $('#scan-status');
+  card.hidden = !on;
+  if (on) {
+    $('#ss-name').textContent = basename(folderPath) || folderPath;
+    card.title = `Scanning ${folderPath} — click to watch the graph fill in`;
+    $('#ss-files').textContent = '0';
+    $('#ss-size').textContent = '0 B';
+    $('#scan-banner-files').textContent = '0';
+    $('#scan-banner-size').textContent = '0 B';
+    $('#scan-banner-reused').textContent = '';
+    if (motion()) motion().pop(card, { from: 'top' });
+  }
+  // Results-dependent actions wait for the scan to finish.
+  ['#rescan-btn', '#find-dupes', '#find-junk'].forEach((id) => {
+    const el = $(id);
+    if (el) el.disabled = on || (!state.scan && id !== '#find-dupes' && id !== '#find-junk');
+  });
+  renderActiveFolder();
+  if (!on) renderLargest();
+  else {
+    $('#largest-table').querySelector('tbody').innerHTML =
+      '<tr><td class="empty-list">Scanning… the largest files appear here when the scan finishes.</td></tr>';
+    $('#dupes-summary').textContent = 'A scan is running — duplicates can be checked once it finishes.';
+    $('#junk-summary').textContent = 'A scan is running — junk can be checked once it finishes.';
+  }
+}
+
+// ---- Saved scans -----------------------------------------------------------
+async function refreshSavedScans() {
+  const list = await md.scan.savedList();
+  state.savedScans = new Map(list.map((e) => [normPath(e.path), e]));
+  renderFolderLists();
+  if ($('.view.active') && $('.view.active').dataset.view === 'history') renderHistory();
+}
+
+function normPath(p) {
+  return String(p || '').replace(/[\\/]+$/, '').replace(/\//g, '\\').toLowerCase();
+}
+
+function savedScanFor(p) {
+  return state.savedScans ? state.savedScans.get(normPath(p)) : null;
+}
+
+function timeAgo(ms) {
+  const s = Math.round((Date.now() - ms) / 1000);
+  if (s < 60) return 'just now';
+  const m = Math.round(s / 60);
+  if (m < 60) return `${m} min ago`;
+  const h = Math.round(m / 60);
+  if (h < 24) return `${h} h ago`;
+  const d = Math.round(h / 24);
+  return d === 1 ? 'yesterday' : `${d} days ago`;
+}
+
+/** Show a saved scan's results. Returns true if one was loaded. */
+async function openSavedScan(folderPath, { quiet = false } = {}) {
+  const res = folderPath ? await md.scan.openSaved(folderPath) : await md.scan.restore();
+  if (!res.ok) {
+    if (!quiet && res.error) toast(res.error, 'info');
+    return false;
+  }
+  applyScanResult(res);
+  $('#saved-banner-text').textContent = `Showing saved scan of ${basename(res.root.path) || res.root.path} · ${timeAgo(res.savedAt)}`;
+  $('#saved-banner').hidden = false;
+  if (motion()) motion().pop($('#saved-banner'), { from: 'top' });
+  return true;
+}
+
+/** Folder click: open its saved scan if there is one, otherwise scan it. */
+async function openFolder(folderPath, { stay = false } = {}) {
+  if (state.scanning) {
+    // Saved results can't be shown while the graph is filling in; queue a scan
+    // only if there's nothing saved to open later.
+    if (savedScanFor(folderPath)) toast('A scan is running — open the saved scan once it finishes, or ↻ to queue a rescan', 'info', 4000);
+    else startScan(folderPath);
+    return;
+  }
+  if (!stay) switchView('graph');
+  if (savedScanFor(folderPath) && (await openSavedScan(folderPath, { quiet: true }))) return;
+  startScan(folderPath);
+}
+
+// ---- Active folder: what every folder-based tool works on -------------------
+function activeFolder() {
+  return state.scan && state.scan.root ? state.scan.root.path : null;
+}
+
+/** Topbar switcher label, "Working on" lines and sidebar highlight. */
+function renderActiveFolder() {
+  const p = activeFolder();
+  const btn = $('#folder-switch');
+  $('#folder-switch-name').textContent = p ? basename(p) || p : 'Choose a folder';
+  btn.classList.toggle('empty', !p);
+  btn.classList.toggle('scanning', !!state.scanning);
+  btn.title = p ? `Working on ${p} — click to switch folder` : 'Choose a folder to work on';
+  const info = (() => {
+    if (!p) return 'No folder selected yet.';
+    if (state.scanning) return `<b>${escapeHtml(basename(p) || p)}</b> <span class="tl-path">${escapeHtml(p)}</span> · scanning now…`;
+    const when = state.scan.savedAt ? `scan from ${timeAgo(state.scan.savedAt)}` : 'just scanned';
+    return `<b>${escapeHtml(basename(p) || p)}</b> <span class="tl-path">${escapeHtml(p)}</span> · ${when} · ${formatNumber(state.scan.stats.files)} files · ${formatBytes(state.scan.stats.totalSize)}`;
+  })();
+  $$('[data-target-line]').forEach((el) => {
+    el.innerHTML = `<span class="tl-label">Working on</span> ${info} <button class="link-btn tl-change">Change folder</button>`;
+    el.querySelector('.tl-change').addEventListener('click', (e) => {
+      e.stopPropagation();
+      openFolderMenu(e.currentTarget);
+    });
+  });
+  renderFolderLists();
+}
+
+async function openFolderMenu(anchor) {
+  const menu = $('#folder-menu');
+  if (!menu.hidden && menu._anchor === anchor) return closeFolderMenu();
+  const folders = await md.sandbox.list();
+  const active = activeFolder();
+  const items = folders.map((f) => {
+    const saved = savedScanFor(f);
+    const isActive = active && samePath(f, active);
+    const status = isActive && state.scanning
+      ? 'Scanning now…'
+      : saved
+      ? `Saved ${timeAgo(saved.savedAt)} · ${formatBytes(saved.totalSize || 0)} · ${formatNumber(saved.files || 0)} files`
+      : 'Not scanned yet — click to scan';
+    return `
+      <button class="fm-item${isActive ? ' active' : ''}" role="menuitem" data-path="${escapeHtml(f)}">
+        <span class="fm-check">${isActive ? '✓' : ''}</span>
+        <span class="fm-text">
+          <span class="fm-name">${escapeHtml(basename(f) || f)}${saved ? '<span class="fc-saved"></span>' : ''}</span>
+          <span class="fm-sub">${escapeHtml(f)}</span>
+          <span class="fm-sub">${status}</span>
+        </span>
+      </button>`;
+  });
+  menu.innerHTML = `
+    <div class="fm-head">Work on folder</div>
+    ${items.join('') || '<div class="fm-empty">No folders yet.</div>'}
+    <button class="fm-add" role="menuitem">＋ Add a folder…</button>`;
+  menu.hidden = false;
+  menu._anchor = anchor;
+  const r = anchor.getBoundingClientRect();
+  const w = menu.offsetWidth;
+  menu.style.left = `${Math.min(Math.max(8, r.left), innerWidth - w - 8)}px`;
+  menu.style.top = `${r.bottom + 6}px`;
+  if (motion()) motion().pop(menu, { from: 'top' });
+  menu.querySelectorAll('.fm-item').forEach((b) =>
+    b.addEventListener('click', () => {
+      closeFolderMenu();
+      const p = b.dataset.path;
+      if (active && samePath(p, active)) return;
+      openFolder(p, { stay: true });
+    })
+  );
+  menu.querySelector('.fm-add').addEventListener('click', () => {
+    closeFolderMenu();
+    pickFolder();
+  });
+}
+
+function closeFolderMenu() {
+  const menu = $('#folder-menu');
+  menu.hidden = true;
+  menu._anchor = null;
 }
 
 function updateTopStats() {
   if (!state.scan) return;
-  $('#stat-total-value').textContent = formatBytes(state.scan.stats.totalSize);
-  $('#stat-files-value').textContent = formatNumber(state.scan.stats.files);
+  if (motion()) {
+    motion().count($('#stat-total-value'), state.scan.stats.totalSize, formatBytes);
+    motion().count($('#stat-files-value'), state.scan.stats.files, formatNumber);
+  } else {
+    $('#stat-total-value').textContent = formatBytes(state.scan.stats.totalSize);
+    $('#stat-files-value').textContent = formatNumber(state.scan.stats.files);
+  }
 }
 
 // ------------------------------------------------------------
@@ -379,6 +665,7 @@ async function renderCurrentFolder() {
   renderBreadcrumbs();
   clearDetails();
   clearTmDetails();
+  renderFolderTree();
 }
 
 function renderBreadcrumbs() {
@@ -444,6 +731,27 @@ function onNodeEnter(data) {
 function clearDetails() {
   $('#details-empty').hidden = false;
   $('#details-content').hidden = true;
+  renderDetailsHere();
+}
+
+/** With nothing selected, the details panel offers actions for the folder being viewed. */
+function renderDetailsHere() {
+  const el = $('#details-here');
+  if (!el) return;
+  const f = currentFolder();
+  if (true || !f || f._synthetic || state.scanning) {
+    el.innerHTML = '';
+    return;
+  }
+  const kids = f.children || [];
+  const dirs = kids.filter((c) => c.type === 'dir').length;
+  el.innerHTML = `
+    <div class="dh-label">This folder</div>
+    <div class="dh-name" title="${escapeHtml(f.path)}">${escapeHtml(f.name || basename(f.path) || f.path)}</div>
+    <div class="dh-meta">${formatBytes(f.size)} · ${formatNumber(kids.length - dirs)} files · ${formatNumber(dirs)} folders</div>
+    <button class="primary-btn organize-action" id="dh-organize">✨ Organize this folder…</button>
+    <p class="dh-hint">The AI asks a few questions, then shows the current and proposed layout side by side before anything moves.</p>`;
+  $('#dh-organize').onclick = () => openOrganizer(f.path, f.name);
 }
 function clearTmDetails() {
   $('#tm-details-empty').hidden = false;
@@ -471,9 +779,12 @@ function showDetails(data) {
   $('#details-empty').hidden = true;
   $('#details-content').hidden = false;
   populateDetailsFields('details', data);
+  if (motion()) motion().pop($('#details-content'), { from: 'right' });
 
   const isReal = !!data.path && !data._group && !data._synthetic;
   $('#details-enter').hidden = !(data.type === 'dir');
+  $('#details-organize').hidden = !(isReal && data.type === 'dir');
+  $('#details-organize').onclick = () => openOrganizer(data.path, data.name);
   $('#details-open').hidden = !(isReal && data.type === 'file');
   $('#details-rename').hidden = !isReal;
   $('#details-move').hidden = !isReal;
@@ -492,8 +803,11 @@ function showTmDetails(data) {
   $('#tm-details-empty').hidden = true;
   $('#tm-details-content').hidden = false;
   populateDetailsFields('tm-details', data);
+  if (motion()) motion().pop($('#tm-details-content'), { from: 'right' });
   const isReal = !!data.path && !data._synthetic;
   $('#tm-details-enter').hidden = !(data.type === 'dir');
+  $('#tm-details-organize').hidden = !(isReal && data.type === 'dir');
+  $('#tm-details-organize').onclick = () => openOrganizer(data.path, data.name);
   $('#tm-details-reveal').hidden = !isReal;
   $('#tm-details-trash').hidden = !isReal;
   $('#tm-details-enter').onclick = () => onNodeEnter(data);
@@ -652,17 +966,29 @@ function buildExtCat() {
 async function findDuplicates() {
   if (!state.scan) { toast('Run a scan first', 'info'); return; }
   const btn = $('#find-dupes');
-  btn.disabled = true;
-  btn.textContent = 'Scanning…';
-  $('#dupes-summary').textContent = 'Comparing files by size and content fingerprint…';
+  if (state.dupesRunning) {
+    md.scan.duplicatesCancel(); // the button doubles as Stop while running
+    return;
+  }
+  state.dupesRunning = true;
+  btn.textContent = 'Stop';
+  $('#dupes-summary').textContent = 'Grouping files by size…';
+  const off = md.scan.onDuplicatesProgress((p) => {
+    const pct = p.candidates ? Math.round((p.checked / p.candidates) * 100) : 100;
+    $('#dupes-summary').textContent =
+      `Comparing content of same-size files… ${formatNumber(p.checked)} / ${formatNumber(p.candidates)} (${pct}%)`;
+  });
   try {
-    const groups = await md.scan.duplicates();
-    state.duplicates = groups;
+    const res = await md.scan.duplicates();
+    state.duplicates = res.groups;
+    state.duplicatesMeta = res;
     renderDuplicates();
+    animateRows('duplicates');
   } catch (e) {
     toast(e.message, 'error');
   } finally {
-    btn.disabled = false;
+    off();
+    state.dupesRunning = false;
     btn.textContent = 'Find duplicates';
   }
 }
@@ -671,9 +997,15 @@ function renderDuplicates() {
   const list = $('#dupes-list');
   const groups = state.duplicates || [];
   const wasted = groups.reduce((s, g) => s + g.wasted, 0);
+  const meta = state.duplicatesMeta;
+  const note = meta
+    ? ` · checked ${formatNumber(meta.checked)} files over ${formatBytes(meta.minSize)}${
+        meta.partial ? ` (stopped early — the biggest candidates were checked first; ${formatNumber(meta.candidates - meta.checked)} left)` : ''
+      }`
+    : '';
   $('#dupes-summary').textContent = groups.length
-    ? `${groups.length} duplicate groups · about ${formatBytes(wasted)} reclaimable`
-    : 'No duplicates found. 🎉';
+    ? `${meta && meta.totalGroups > groups.length ? `Top ${groups.length} of ${formatNumber(meta.totalGroups)}` : groups.length} duplicate groups · about ${formatBytes(wasted)} reclaimable${note}`
+    : `No duplicates found. 🎉${note}`;
   list.innerHTML = '';
   groups.forEach((g) => {
     const div = document.createElement('div');
@@ -732,13 +1064,49 @@ async function trashSelectedDupes() {
 // ------------------------------------------------------------
 // AI assistant
 // ------------------------------------------------------------
+function providerLabel() {
+  return state.settings && state.settings.aiProvider === 'chatgpt' ? 'ChatGPT' : 'Gemini';
+}
+
+/** Returns true if the selected AI provider is configured; otherwise guides the user. */
+function ensureAiReady() {
+  const s = state.settings;
+  const ok = s.aiProvider === 'chatgpt' ? s.chatgptConnected : !!s.geminiApiKey;
+  if (ok) return true;
+  toast(
+    s.aiProvider === 'chatgpt' ? 'Connect your ChatGPT account in Settings first' : 'Add your Gemini API key in Settings first',
+    'error',
+    4500
+  );
+  switchView('settings');
+  return false;
+}
+
+// Streaming: main forwards deltas tagged with the request id; the live bubble
+// for that request re-renders as text arrives.
+const aiStreams = new Map(); // requestId -> { bubble, text, msg }
+function bindAiStream() {
+  md.ai.onDelta(({ requestId, delta }) => {
+    const st = aiStreams.get(requestId);
+    if (!st) return;
+    if (st.typing) {
+      st.typing.remove();
+      st.typing = null;
+      const { msg, bubble } = createMessage('assistant');
+      st.msg = msg;
+      st.bubble = bubble;
+    }
+    st.text += delta;
+    st.bubble.innerHTML = renderMarkdown(st.text);
+    const log = $('#chat-log');
+    const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 120;
+    if (nearBottom) log.scrollTop = log.scrollHeight;
+  });
+}
+
 async function sendChat(text) {
-  if (!text.trim()) return;
-  if (!state.settings.geminiApiKey) {
-    toast('Add your Gemini API key in Settings first', 'error', 4500);
-    switchView('settings');
-    return;
-  }
+  if (!text.trim() || state.chatBusy) return;
+  if (!ensureAiReady()) return;
   const intro = $('.chat-intro');
   if (intro) intro.remove();
 
@@ -747,34 +1115,74 @@ async function sendChat(text) {
   $('#chat-text').value = '';
   autoGrow($('#chat-text'));
 
-  const typing = appendTyping();
+  const requestId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const stream = { typing: appendTyping(), text: '', bubble: null, msg: null };
+  aiStreams.set(requestId, stream);
+  state.chatBusy = true;
   $('#chat-send').disabled = true;
 
-  const res = await md.ai.ask(state.chatHistory.slice(-12));
-  typing.remove();
+  let res;
+  try {
+    res = await md.ai.ask(state.chatHistory.slice(-12), requestId);
+  } catch (e) {
+    res = { ok: false, error: e.message };
+  }
+  aiStreams.delete(requestId);
+  if (stream.typing) stream.typing.remove();
+  state.chatBusy = false;
   $('#chat-send').disabled = false;
+  $('#chat-text').focus();
 
   if (!res.ok) {
-    appendMessage('assistant', `⚠️ ${res.error}`);
+    if (stream.msg) stream.msg.remove();
+    appendMessage('assistant', `⚠️ ${res.error}`, { error: true });
+    // Drop the unanswered user turn so a retry doesn't send it twice.
+    state.chatHistory.pop();
     return;
   }
-  appendMessage('assistant', res.text);
+  if (stream.bubble) stream.bubble.innerHTML = renderMarkdown(res.text);
+  else appendMessage('assistant', res.text);
   state.chatHistory.push({ role: 'assistant', content: res.text });
 }
 
-function appendMessage(role, content) {
+function clearChat() {
+  state.chatHistory = [];
+  const log = $('#chat-log');
+  log.querySelectorAll('.msg').forEach((m) => m.remove());
+  if (!log.querySelector('.chat-intro')) log.appendChild(state.chatIntroEl);
+  renderProviderBadge();
+  $('#chat-text').focus();
+}
+
+function createMessage(role, { error = false } = {}) {
   const log = $('#chat-log');
   const msg = document.createElement('div');
-  msg.className = `msg ${role}`;
+  msg.className = `msg ${role}${error ? ' error' : ''}`;
   const avatar = role === 'assistant' ? '✦' : '🙂';
   const bubble = document.createElement('div');
   bubble.className = 'msg-bubble';
-  if (role === 'assistant') bubble.innerHTML = renderMarkdown(content);
-  else bubble.textContent = content;
   msg.innerHTML = `<div class="msg-avatar">${avatar}</div>`;
   msg.appendChild(bubble);
+  if (role === 'assistant' && !error) {
+    const copy = document.createElement('button');
+    copy.className = 'msg-copy';
+    copy.title = 'Copy reply';
+    copy.textContent = '⧉';
+    copy.addEventListener('click', () => {
+      navigator.clipboard.writeText(bubble.innerText).then(() => toast('Copied', 'success', 1200));
+    });
+    msg.appendChild(copy);
+  }
   log.appendChild(msg);
   log.scrollTop = log.scrollHeight;
+  if (motion()) motion().pop(msg);
+  return { msg, bubble };
+}
+
+function appendMessage(role, content, opts = {}) {
+  const { bubble } = createMessage(role, opts);
+  if (role === 'assistant') bubble.innerHTML = renderMarkdown(content);
+  else bubble.textContent = content;
 }
 
 function appendTyping() {
@@ -795,8 +1203,152 @@ function autoGrow(el) {
 // ------------------------------------------------------------
 // Settings
 // ------------------------------------------------------------
+function setProviderUI(provider) {
+  state.pendingProvider = provider;
+  $$('#ai-provider-seg button').forEach((b) => b.classList.toggle('active', b.dataset.provider === provider));
+  const changed = state.shownProvider && state.shownProvider !== provider;
+  state.shownProvider = provider;
+  $$('.provider-panel').forEach((p) => (p.hidden = p.dataset.providerPanel !== provider));
+  if (changed && motion()) motion().pop($(`[data-provider-panel="${provider}"]`));
+}
+
+function renderChatgptAccount() {
+  const s = state.settings;
+  const connected = !!s.chatgptConnected;
+  $('#chatgpt-account').classList.toggle('connected', connected);
+  $('#chatgpt-account-title').textContent = connected ? s.chatgptEmail || 'ChatGPT account connected' : 'Not connected';
+  $('#chatgpt-account-sub').textContent = connected
+    ? `Connected${s.chatgptPlan ? ` · ${s.chatgptPlan.charAt(0).toUpperCase()}${s.chatgptPlan.slice(1)} plan` : ''} · requests use your ChatGPT subscription`
+    : 'Sign in with your ChatGPT Plus, Pro or Team account — no API key or extra billing.';
+  $('#chatgpt-login').hidden = connected;
+  $('#chatgpt-logout').hidden = !connected;
+  $('#chatgpt-import').hidden = connected;
+  renderProviderBadge();
+}
+
+function renderProviderBadge() {
+  const badge = $('#assistant-provider');
+  const name = $('#assistant-provider-name');
+  if (!badge || !state.settings) return;
+  const s = state.settings;
+  const ready = s.aiProvider === 'chatgpt' ? s.chatgptConnected : !!s.geminiApiKey;
+  badge.textContent = `${ready ? '●' : '○'} ${providerLabel()}${ready ? '' : ' — not set up'}`;
+  badge.classList.toggle('ready', !!ready);
+  if (name) name.textContent = providerLabel();
+}
+
+async function chatgptLogin() {
+  const btn = $('#chatgpt-login');
+  btn.disabled = true;
+  btn.textContent = 'Waiting for browser…';
+  $('#chatgpt-cancel').hidden = false;
+  toast('Finish signing in to ChatGPT in your browser', 'info', 5000);
+  const res = await md.chatgpt.login();
+  btn.disabled = false;
+  btn.textContent = 'Sign in with ChatGPT';
+  $('#chatgpt-cancel').hidden = true;
+  if (!res.ok) {
+    if (!/cancel/i.test(res.error)) toast(res.error, 'error', 6000);
+    return;
+  }
+  state.settings = res.settings;
+  setProviderUI(state.settings.aiProvider);
+  renderChatgptAccount();
+  loadChatgptModels({ refresh: true });
+  toast(`Connected to ChatGPT${res.email ? ` as ${res.email}` : ''}`, 'success');
+}
+
+async function chatgptImport() {
+  const res = await md.chatgpt.importCodex();
+  if (!res.ok) {
+    toast(res.error, 'error', 5000);
+    return;
+  }
+  state.settings = res.settings;
+  setProviderUI('chatgpt');
+  renderChatgptAccount();
+  loadChatgptModels({ refresh: true });
+  toast('Imported your Codex CLI ChatGPT login', 'success');
+}
+
+async function chatgptLogout() {
+  const ok = await confirmModal({
+    title: 'Disconnect ChatGPT?',
+    body: 'Moondrive will forget its ChatGPT sign-in on this computer. You can reconnect any time.',
+    confirmText: 'Disconnect',
+  });
+  if (!ok) return;
+  const res = await md.chatgpt.logout();
+  state.settings = res.settings;
+  setProviderUI(state.settings.aiProvider);
+  renderChatgptAccount();
+  loadChatgptModels();
+  toast('ChatGPT disconnected', 'info');
+}
+
+/** Fill the ChatGPT model picker with the models the account actually offers. */
+async function loadChatgptModels({ refresh = false } = {}) {
+  const select = $('#chatgpt-model');
+  const btn = $('#chatgpt-models-refresh');
+  if (!state.settings.chatgptConnected) {
+    select.innerHTML = '<option value="">Connect ChatGPT to load models</option>';
+    select.disabled = true;
+    btn.disabled = true;
+    $('#chatgpt-model-desc').textContent = '';
+    return;
+  }
+  select.disabled = false;
+  btn.disabled = true;
+  btn.classList.add('spinning');
+  if (!select.options.length || select.options[0].value === '') {
+    select.innerHTML = '<option value="">Loading models…</option>';
+  }
+  const res = await md.chatgpt.models(refresh);
+  btn.disabled = false;
+  btn.classList.remove('spinning');
+  state.chatgptModels = res.models || [];
+  if (!res.ok && !state.chatgptModels.length) {
+    select.innerHTML = '<option value="">Auto</option>';
+    $('#chatgpt-model-desc').textContent = res.error || 'Could not load models.';
+    return;
+  }
+  const saved = state.settings.chatgptModel || '';
+  const top = state.chatgptModels[0];
+  select.innerHTML =
+    `<option value="">Auto — ${escapeHtml(top ? top.name : 'best available')}</option>` +
+    state.chatgptModels.map((m) => `<option value="${escapeHtml(m.slug)}">${escapeHtml(m.name)}</option>`).join('');
+  // A saved model the account no longer offers falls back to Auto.
+  const stillOffered = state.chatgptModels.some((m) => m.slug === saved);
+  select.value = stillOffered ? saved : '';
+  describeChatgptModel();
+  if (refresh) toast(`Loaded ${state.chatgptModels.length} ChatGPT models`, 'success', 1800);
+  if (saved && !stillOffered) {
+    toast(`“${saved}” isn't available on your plan — using Auto`, 'info', 4500);
+    state.settings = await md.settings.set('chatgptModel', '');
+  }
+}
+
+function describeChatgptModel() {
+  const slug = $('#chatgpt-model').value;
+  const models = state.chatgptModels || [];
+  const m = slug ? models.find((x) => x.slug === slug) : models[0];
+  $('#chatgpt-model-desc').textContent = m
+    ? `${slug ? '' : 'Auto uses the top model for your plan. '}${m.description || ''}`.trim()
+    : '';
+}
+
 function hydrateSettings() {
   const s = state.settings;
+  setProviderUI(s.aiProvider === 'chatgpt' ? 'chatgpt' : 'gemini');
+  renderChatgptAccount();
+  loadChatgptModels();
+  $('#fast-windows-scan').checked = s.fastWindowsScan !== false;
+  $('#motion-pref').value = ['on', 'off'].includes(s.motionPreference) ? s.motionPreference : 'system';
+  const sysReduce = motion() && motion().systemReduce;
+  $('#motion-system-note').textContent = sysReduce
+    ? '(your system has animation effects turned off)'
+    : '(your system allows animation)';
+  $('#fast-windows-row').hidden = md.system.platform !== 'win32';
   $('#gemini-key').value = s.geminiApiKey || '';
   // Coerce any previously-stored (now-removed) model to a valid option.
   const modelSelect = $('#gemini-model');
@@ -820,8 +1372,11 @@ function hydrateSettings() {
 }
 
 async function saveAiSettings() {
+  await md.settings.set('aiProvider', state.pendingProvider || 'gemini');
+  await md.settings.set('chatgptModel', $('#chatgpt-model').value); // '' = Auto
   await md.settings.set('geminiApiKey', $('#gemini-key').value.trim());
   state.settings = await md.settings.set('geminiModel', $('#gemini-model').value);
+  renderProviderBadge();
   const flash = $('#ai-saved');
   flash.hidden = false;
   setTimeout(() => (flash.hidden = true), 2000);
@@ -836,21 +1391,63 @@ function unsupportedRow(table, icon, message) {
   tbody.innerHTML = `<tr><td colspan="6"><div class="unsupported-notice"><div class="un-ico">${icon}</div><p>${message}</p></div></td></tr>`;
 }
 
+let updatesChecking = false;
+
 async function checkUpdates() {
   const btn = $('#check-updates');
-  btn.disabled = true;
-  btn.textContent = 'Checking…';
+  if (updatesChecking) {
+    // The button reads "Cancel" while a check runs.
+    btn.disabled = true;
+    btn.textContent = 'Cancelling…';
+    md.winget.cancelList();
+    return;
+  }
+  updatesChecking = true;
+  btn.textContent = 'Cancel';
+  const started = Date.now();
   $('#updates-summary').textContent = 'Querying winget for available upgrades…';
+  $('#updates-wait').hidden = true;
+  // If winget is slow, say why: usually another winget install holds it.
+  const slow = setInterval(() => updatesWaitNotice(started), 6000);
   try {
     const res = await md.winget.list();
-    state.updates = res;
-    renderUpdates();
+    if (res && (res.cancelled || res.timeout)) {
+      $('#updates-summary').textContent = res.timeout
+        ? 'winget didn’t answer within 3 minutes. Another winget task may be running — try again when it finishes.'
+        : 'Check cancelled.';
+      if (!state.updates) state.updates = null;
+    } else {
+      state.updates = res;
+      renderUpdates();
+      animateRows('updates');
+    }
   } catch (e) {
     toast(e.message, 'error');
   } finally {
+    clearInterval(slow);
+    updatesChecking = false;
+    $('#updates-wait').hidden = true;
     btn.disabled = false;
     btn.textContent = 'Check for updates';
   }
+}
+
+async function updatesWaitNotice(started) {
+  if (!updatesChecking) return;
+  const secs = Math.round((Date.now() - started) / 1000);
+  const others = (await md.winget.others().catch(() => [])) || [];
+  if (!updatesChecking) return;
+  // Our own check shows up as "upgrade --include-unknown" without an --id.
+  const blocking = others.filter((o) => o.id || o.verb === 'install' || o.verb === 'uninstall');
+  const box = $('#updates-wait');
+  box.hidden = false;
+  box.innerHTML = blocking.length
+    ? `<b>Waiting for winget (${secs}s).</b> winget runs one task at a time, and ${blocking.length === 1 ? 'another task is' : `${blocking.length} other tasks are`} running:
+       <ul>${blocking
+         .map((o) => `<li>${escapeHtml(o.verb)} <code>${escapeHtml(o.id || o.cmd.slice(0, 60))}</code>${o.started ? ` · started ${escapeHtml(new Date(o.started).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))}` : ''}</li>`)
+         .join('')}</ul>
+       This check continues when ${blocking.length === 1 ? 'it finishes' : 'they finish'}, or press Cancel.`
+    : `<b>Still checking (${secs}s).</b> winget can be slow while it refreshes its package list.`;
 }
 
 function renderUpdates() {
@@ -903,35 +1500,165 @@ function updateUpdatesSelection() {
   $('#updates-upgrade-selected').textContent = checked.length ? `Upgrade ${checked.length} selected` : 'Upgrade selected';
 }
 
+const upg = { running: false, total: 0, finished: 0, current: null, statuses: new Map() };
+
 async function runUpgrade(ids) {
-  if (!ids.length) return;
+  if (!ids.length || upg.running) return;
+  // Run in the order shown in the table.
+  const order = $$('#updates-table tr[data-id]').map((tr) => tr.dataset.id);
+  ids = ids.slice().sort((x, y) => order.indexOf(x) - order.indexOf(y));
   const consoleEl = $('#updates-console');
   consoleEl.hidden = false;
   consoleEl.textContent = '';
-  ids.forEach((id) => setUpdateStatus(id, '<span class="badge-upgrading">upgrading…</span>'));
-  $('#updates-upgrade-all').disabled = true;
-  $('#updates-upgrade-selected').disabled = true;
-  $('#check-updates').disabled = true;
+  Object.assign(upg, { running: true, total: ids.length, finished: 0, current: null, statuses: new Map() });
+  setUpgradeRunningUI(true);
 
   const res = await md.winget.upgrade(ids);
-  $('#check-updates').disabled = false;
+  upg.running = false;
+  upg.current = null;
+  setUpgradeRunningUI(false);
 
   if (!res.supported) {
     toast(res.reason || 'winget unavailable', 'error');
     return;
   }
-  let ok = 0;
-  res.results.forEach((r) => {
-    if (r.ok) {
-      ok++;
-      setUpdateStatus(r.id, '<span class="badge-done">✓ updated</span>');
-    } else {
-      setUpdateStatus(r.id, `<span class="badge-fail">failed${r.code ? ' (' + r.code + ')' : ''}</span>`);
-    }
-  });
-  toast(`Upgraded ${ok}/${res.results.length} app${res.results.length === 1 ? '' : 's'}`, ok ? 'success' : 'error');
+  if (res.busy) {
+    toast('Upgrades are already running.', 'error');
+    return;
+  }
+  const count = (s) => res.results.filter((x) => x.status === s).length;
+  const ok = count('done');
+  const failed = count('failed');
+  const skipped = count('skipped') + count('stopped');
+  const parts = [`Updated ${ok} of ${res.results.length}`];
+  if (failed) parts.push(`${failed} failed`);
+  if (skipped) parts.push(`${skipped} skipped or stopped`);
+  toast(parts.join(' · '), ok && !failed ? 'success' : failed ? 'error' : 'info');
+  $('#updates-summary').textContent = parts.join(' · ');
   // Refresh the list after a short delay so completed items drop off.
-  setTimeout(checkUpdates, 1200);
+  if (ok) setTimeout(checkUpdates, 2500);
+}
+
+function setUpgradeRunningUI(on) {
+  const stop = $('#updates-stop-all');
+  stop.hidden = !on;
+  stop.disabled = false;
+  stop.textContent = '■ Stop all';
+  $('#updates-upgrade-all').hidden = on;
+  $('#updates-upgrade-selected').hidden = on;
+  $('#check-updates').disabled = on;
+  $('#updates-table').classList.toggle('upgrading', on);
+  $$('#updates-table input[type=checkbox]').forEach((c) => (c.disabled = on));
+  if (!on) {
+    $('#updates-upgrade-all').disabled = !(state.updates?.items || []).length;
+    updateUpdatesSelection();
+    $('#updates-progress').hidden = true;
+  }
+}
+
+const UPG_PHASE = {
+  starting: 'Starting…',
+  downloading: 'Downloading',
+  verifying: 'Verifying…',
+  installing: 'Installing…',
+  'waiting for admin': 'Waiting for admin prompt…',
+  finishing: 'Finishing…',
+};
+
+function onUpgradeStatus(s) {
+  const prev = upg.statuses.get(s.id);
+  upg.statuses.set(s.id, s);
+  const row = $(`#updates-table tr[data-id="${cssEscape(s.id)}"]`);
+  if (row) {
+    row.classList.remove('upd-queued', 'upd-running', 'upd-done', 'upd-failed', 'upd-skipped');
+    row.classList.add('upd-' + (s.status === 'stopped' ? 'skipped' : s.status));
+  }
+  if (s.status === 'running') {
+    upg.current = s.id;
+    if (!prev || prev.status !== 'running') {
+      if (row) row.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      setUpdateStatus(s.id, `
+        <div class="upd-live">
+          <span class="upd-spin"></span>
+          <div class="upd-live-main">
+            <div class="upd-phase"></div>
+            <div class="upd-bar"><span></span></div>
+          </div>
+          <button class="ghost-btn upd-stop" title="Stop this upgrade">Stop</button>
+        </div>`);
+      const btn = row && row.querySelector('.upd-stop');
+      if (btn) btn.onclick = () => cancelUpgrade(s.id, btn);
+    }
+    if (row) {
+      const label = UPG_PHASE[s.phase] || 'Working…';
+      row.querySelector('.upd-phase').textContent = s.phase === 'downloading' && s.pct != null ? `${label} ${s.pct}%` : label;
+      const bar = row.querySelector('.upd-bar');
+      bar.classList.toggle('indeterminate', s.pct == null);
+      bar.querySelector('span').style.width = s.pct == null ? '' : `${Math.max(3, s.pct)}%`;
+    }
+  } else if (s.status === 'queued') {
+    setUpdateStatus(s.id, '<div class="upd-q"><span class="badge-queued">queued</span><button class="ghost-btn upd-skip" title="Don’t upgrade this one">Skip</button></div>');
+    const btn = row && row.querySelector('.upd-skip');
+    if (btn) btn.onclick = () => cancelUpgrade(s.id, btn);
+  } else {
+    upg.finished++;
+    if (upg.current === s.id) upg.current = null;
+    const html = {
+      done: '<span class="badge-done">✓ updated</span>',
+      failed: s.explain
+        ? `<div class="upd-fail" title="${escapeHtml([s.explain.hex || (s.code != null ? 'exit ' + s.code : ''), s.explain.hint].filter(Boolean).join(' — '))}">
+             <span class="badge-fail">✕ ${escapeHtml(s.explain.reason)}</span>
+             ${s.explain.hint ? `<span class="upd-hint">${escapeHtml(s.explain.hint)}</span>` : ''}
+           </div>`
+        : `<span class="badge-fail">failed${s.code ? ' (' + s.code + ')' : ''}</span>`,
+      skipped: '<span class="badge-skip">skipped</span>',
+      stopped: '<span class="badge-skip">stopped</span>',
+    }[s.status];
+    setUpdateStatus(s.id, html || '');
+    if (s.status === 'failed' && s.explain && s.explain.admin && row) {
+      const box = row.querySelector('.upd-fail');
+      if (box) {
+        const b = document.createElement('button');
+        b.className = 'ghost-btn upd-admin';
+        b.textContent = '🛡 Retry as admin';
+        b.onclick = () => retryUpgradeAsAdmin(s.id);
+        box.appendChild(b);
+      }
+    }
+  }
+  renderUpgradeProgress();
+}
+
+function renderUpgradeProgress() {
+  const box = $('#updates-progress');
+  if (!upg.running) return;
+  box.hidden = false;
+  const cur = upg.current && upg.statuses.get(upg.current);
+  const item = cur && (state.updates?.items || []).find((i) => i.id === upg.current);
+  const name = item ? item.name : upg.current;
+  const done = upg.finished;
+  box.innerHTML = `
+    <span class="upd-spin"></span>
+    <div class="up-main">
+      <div class="up-title">${cur ? `Updating <b>${escapeHtml(name)}</b> — ${escapeHtml((UPG_PHASE[cur.phase] || 'working').replace('…', '').toLowerCase())}` : 'Wrapping up…'}</div>
+      <div class="up-sub">${done} of ${upg.total} finished</div>
+    </div>
+    <div class="up-bar"><span style="width:${(done / Math.max(1, upg.total)) * 100}%"></span></div>`;
+}
+
+async function cancelUpgrade(id, btn) {
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = btn.classList.contains('upd-stop') ? 'Stopping…' : 'Skipped';
+  }
+  await md.winget.cancel(id);
+}
+
+async function stopAllUpgrades() {
+  const btn = $('#updates-stop-all');
+  btn.disabled = true;
+  btn.textContent = 'Stopping…';
+  await md.winget.cancelAll();
 }
 
 function setUpdateStatus(id, html) {
@@ -988,6 +1715,7 @@ async function refreshStartup() {
     const res = await md.startup.list();
     state.startup = res;
     renderStartup();
+    animateRows('startup');
   } catch (e) {
     toast(e.message, 'error');
   } finally {
@@ -1180,6 +1908,7 @@ function promptModal({ title, body, value = '', confirmText = 'Save' }) {
     input.value = value;
     $('#prompt-confirm').textContent = confirmText;
     backdrop.hidden = false;
+    if (motion()) motion().modalIn(backdrop);
     setTimeout(() => { input.focus(); input.select(); }, 30);
 
     const cleanup = (result) => {
@@ -1207,55 +1936,193 @@ function promptModal({ title, body, value = '', confirmText = 'Save' }) {
 async function loadHistory() {
   state.history = await md.history.list();
   renderHistory();
+  animateRows('history');
 }
 
+/**
+ * Scan history grouped by folder: one card per folder/drive with its trend,
+ * expanding into a timeline of scans. Each scan row can open a breakdown of
+ * what changed since the scan before it (by file type and top-level folder).
+ */
 function renderHistory() {
   const entries = (state.history || []).slice().sort((a, b) => b.timestamp - a.timestamp);
   const list = $('#history-list');
   list.innerHTML = '';
+  state.histOpen = state.histOpen || new Set();
+
+  const groups = new Map();
+  for (const e of entries) {
+    const key = normPath(e.path);
+    if (!groups.has(key)) groups.set(key, { key, path: e.path, scans: [] });
+    groups.get(key).scans.push(e); // newest first
+  }
   $('#history-summary').textContent = entries.length
-    ? `${entries.length} scan${entries.length === 1 ? '' : 's'} recorded`
+    ? `${entries.length} scan${entries.length === 1 ? '' : 's'} of ${groups.size} folder${groups.size === 1 ? '' : 's'} · click a folder to see its timeline`
     : 'No scans recorded yet. Scan a folder to start tracking its size over time.';
 
-  entries.forEach((entry) => {
-    // chronological series for this path, to draw a trend + delta
-    const series = entries
-      .filter((e) => e.path === entry.path)
-      .sort((a, b) => a.timestamp - b.timestamp);
-    const idx = series.findIndex((e) => e.timestamp === entry.timestamp);
-    const prev = idx > 0 ? series[idx - 1] : null;
-    const delta = prev ? entry.totalSize - prev.totalSize : 0;
-
+  for (const g of groups.values()) {
+    const latest = g.scans[0];
+    const first = g.scans[g.scans.length - 1];
+    const prev = g.scans[1] || null;
+    const open = state.histOpen.has(g.key);
     const card = document.createElement('div');
-    card.className = 'history-card';
+    card.className = `history-group${open ? ' open' : ''}`;
 
-    const deltaClass = !prev ? 'same' : delta > 0 ? 'up' : delta < 0 ? 'down' : 'same';
-    const deltaText = !prev
-      ? 'first scan'
-      : delta === 0
-      ? 'no change'
-      : `${delta > 0 ? '▲' : '▼'} ${formatBytes(Math.abs(delta))}`;
-
+    const sinceFirst = latest.totalSize - first.totalSize;
+    const vsPrev = prev ? latest.totalSize - prev.totalSize : null;
     card.innerHTML = `
-      <div class="history-spark">${sparklineSVG(series.map((s) => s.totalSize))}</div>
-      <div class="history-main">
-        <div class="history-path" title="${escapeHtml(entry.path)}">${escapeHtml(basename(entry.path) || entry.path)}</div>
-        <div class="history-sub">${escapeHtml(entry.path)}</div>
-        <div class="history-sub">${new Date(entry.timestamp).toLocaleString()} · ${formatNumber(entry.files)} files · ${formatNumber(entry.dirs)} folders</div>
+      <div class="hg-head" role="button" tabindex="0" aria-expanded="${open}">
+        <span class="hg-chev">›</span>
+        <div class="history-spark">${sparklineSVG(g.scans.slice().reverse().map((s) => s.totalSize))}</div>
+        <div class="history-main">
+          <div class="history-path" title="${escapeHtml(g.path)}">${escapeHtml(basename(g.path) || g.path)}
+            <span class="hg-count">${g.scans.length} scan${g.scans.length === 1 ? '' : 's'}</span></div>
+          <div class="history-sub">${escapeHtml(g.path)}</div>
+          <div class="history-sub">Last scanned ${timeAgo(latest.timestamp)} · ${formatNumber(latest.files)} files · ${formatNumber(latest.dirs)} folders</div>
+        </div>
+        <div class="history-size">
+          <div class="hs-big">${formatBytes(latest.totalSize)}</div>
+          ${deltaHTML(vsPrev, 'since last scan')}
+          ${g.scans.length > 2 ? `<div class="hg-total">${deltaText(sinceFirst)} since ${new Date(first.timestamp).toLocaleDateString()}</div>` : ''}
+        </div>
+        <div class="history-actions">
+          ${savedScanFor(g.path) ? '<button class="ghost-btn hist-open" title="Open the saved results without rescanning">Open</button>' : ''}
+          <button class="ghost-btn hist-rescan">Rescan</button>
+        </div>
       </div>
-      <div class="history-size">
-        <div class="hs-big">${formatBytes(entry.totalSize)}</div>
-        <div class="history-delta ${deltaClass}">${deltaText}</div>
-      </div>
-      <div class="history-actions">
-        <button class="ghost-btn hist-rescan">Rescan</button>
-      </div>`;
+      <div class="hg-body">${open ? timelineHTML(g) : ''}</div>`;
+
+    const head = card.querySelector('.hg-head');
+    const toggle = () => {
+      const isOpen = card.classList.toggle('open');
+      head.setAttribute('aria-expanded', isOpen);
+      if (isOpen) {
+        state.histOpen.add(g.key);
+        card.querySelector('.hg-body').innerHTML = timelineHTML(g);
+        if (motion()) motion().rows(card.querySelectorAll('.hg-row'), { max: 12 });
+      } else state.histOpen.delete(g.key);
+    };
+    head.addEventListener('click', (e) => {
+      if (!e.target.closest('button')) toggle();
+    });
+    head.addEventListener('keydown', (e) => {
+      if ((e.key === 'Enter' || e.key === ' ') && !e.target.closest('button')) {
+        e.preventDefault();
+        toggle();
+      }
+    });
+    card.querySelector('.hg-body').addEventListener('click', (e) => {
+      const row = e.target.closest('.hg-row');
+      if (row && row.dataset.diff === '1') row.classList.toggle('show-diff');
+    });
+    const openBtn = card.querySelector('.hist-open');
+    if (openBtn) {
+      openBtn.addEventListener('click', async () => {
+        if (state.scanning) return toast('A scan is running — wait for it to finish', 'info');
+        switchView('graph');
+        await openSavedScan(g.path);
+      });
+    }
     card.querySelector('.hist-rescan').addEventListener('click', () => {
-      switchView('graph');
-      startScan(entry.path);
+      if (!state.scanning) switchView('graph');
+      startScan(g.path);
     });
     list.appendChild(card);
+  }
+}
+
+function deltaText(d) {
+  if (!d) return 'no change';
+  return `${d > 0 ? '▲' : '▼'} ${formatBytes(Math.abs(d))}`;
+}
+
+function deltaHTML(d, label) {
+  if (d === null || d === undefined) return '<div class="history-delta same">first scan</div>';
+  const cls = d > 0 ? 'up' : d < 0 ? 'down' : 'same';
+  return `<div class="history-delta ${cls}" title="${label}">${deltaText(d)}</div>`;
+}
+
+function countDelta(d) {
+  if (!d) return '';
+  return ` <span class="hg-cd ${d > 0 ? 'up' : 'down'}">${d > 0 ? '+' : '−'}${formatNumber(Math.abs(d))}</span>`;
+}
+
+/** The expanded timeline: one row per scan, newest first, each vs the one before. */
+function timelineHTML(g) {
+  const rows = g.scans.map((s, i) => {
+    const prev = g.scans[i + 1] || null;
+    const d = prev ? s.totalSize - prev.totalSize : null;
+    const changes = prev ? scanChanges(prev, s) : null;
+    const hasDiff = !!(changes && (changes.cats.length || changes.top.length));
+    const when = new Date(s.timestamp);
+    return `
+      <div class="hg-row${hasDiff ? ' has-diff' : ''}" data-diff="${hasDiff ? 1 : 0}">
+        <div class="hg-dot ${d > 0 ? 'up' : d < 0 ? 'down' : ''}"></div>
+        <div class="hg-when">
+          <div>${when.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })} · ${when.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</div>
+          <small>${timeAgo(s.timestamp)}${i === 0 ? ' · latest' : ''}</small>
+        </div>
+        <div class="hg-stat">${formatNumber(s.files)} files${prev ? countDelta(s.files - prev.files) : ''}</div>
+        <div class="hg-stat">${formatNumber(s.dirs)} folders${prev ? countDelta(s.dirs - prev.dirs) : ''}</div>
+        <div class="hg-size"><b>${formatBytes(s.totalSize)}</b>${deltaHTML(d, 'vs the scan before')}</div>
+        <div class="hg-more">${hasDiff ? 'What changed ▾' : prev ? '' : 'first scan'}</div>
+        ${hasDiff ? `<div class="hg-diff">${changesHTML(changes)}</div>` : ''}
+      </div>`;
   });
+  return `<div class="hg-timeline">${rows.join('')}</div>`;
+}
+
+/** Differences between two scans of the same folder. */
+function scanChanges(a, b) {
+  const MIN = 1024 * 1024; // ignore sub-MB noise
+  const cats = [];
+  const keys = new Set([...Object.keys(a.byCategory || {}), ...Object.keys(b.byCategory || {})]);
+  for (const k of keys) {
+    const sa = ((a.byCategory || {})[k] || {}).size || 0;
+    const sb = ((b.byCategory || {})[k] || {}).size || 0;
+    const ca = ((a.byCategory || {})[k] || {}).count || 0;
+    const cb = ((b.byCategory || {})[k] || {}).count || 0;
+    if (Math.abs(sb - sa) >= MIN || cb !== ca) cats.push({ name: k, d: sb - sa, dc: cb - ca });
+  }
+  cats.sort((x, y) => Math.abs(y.d) - Math.abs(x.d));
+
+  const top = [];
+  if (a.top && b.top) {
+    const ma = new Map(a.top.map(([n, s]) => [n, s]));
+    const mb = new Map(b.top.map(([n, s]) => [n, s]));
+    // Only compare items present in both lists, or clearly new/removed large ones.
+    const minA = a.top.length ? a.top[a.top.length - 1][1] : 0;
+    const minB = b.top.length ? b.top[b.top.length - 1][1] : 0;
+    for (const [n, sb] of mb) {
+      if (ma.has(n)) {
+        const d = sb - ma.get(n);
+        if (Math.abs(d) >= MIN) top.push({ name: n, d });
+      } else if (sb > minA) top.push({ name: n, d: sb, tag: 'new' });
+    }
+    for (const [n, sa] of ma) if (!mb.has(n) && sa > minB) top.push({ name: n, d: -sa, tag: 'gone' });
+    top.sort((x, y) => Math.abs(y.d) - Math.abs(x.d));
+  }
+  return { cats: cats.slice(0, 8), top: top.slice(0, 8) };
+}
+
+function changesHTML(c) {
+  const chip = (label, d, extra = '') =>
+    `<span class="hg-chip ${d > 0 ? 'up' : d < 0 ? 'down' : ''}">${label}<b>${d ? deltaText(d) : '±0'}</b>${extra}</span>`;
+  const cats = c.cats
+    .map((x) =>
+      chip(
+        `<i class="hg-cat" style="background:var(--c-${escapeHtml(x.name)}, var(--c-other))"></i>${escapeHtml(x.name)}`,
+        x.d,
+        x.dc ? `<small>${x.dc > 0 ? '+' : '−'}${formatNumber(Math.abs(x.dc))} files</small>` : ''
+      )
+    )
+    .join('');
+  const top = c.top
+    .map((x) => chip(`${escapeHtml(x.name)}${x.tag ? ` <em>${x.tag}</em>` : ''}`, x.d))
+    .join('');
+  return `
+    ${cats ? `<div class="hg-diff-row"><span class="hg-diff-label">By type</span>${cats}</div>` : ''}
+    ${top ? `<div class="hg-diff-row"><span class="hg-diff-label">Top folders</span>${top}</div>` : ''}`;
 }
 
 /** Tiny inline SVG sparkline of totalSize over time. */
@@ -1305,6 +2172,7 @@ async function refreshApps() {
   try {
     state.apps = await md.apps.list();
     renderApps();
+    animateRows('apps');
   } catch (e) {
     toast(e.message, 'error');
   } finally {
@@ -1392,14 +2260,21 @@ async function uninstallApp(app, tr) {
     return;
   }
   if (res.ok) {
-    toast(`Uninstalled ${app.name}`, 'success');
+    toast(`Uninstalled ${app.name}${res.restart ? ' — restart Windows to finish' : ''}`, 'success');
     tr.style.opacity = '0.4';
     btn.textContent = 'Removed';
     // Drop it from the cached list and refresh shortly.
     if (state.apps) state.apps.items = state.apps.items.filter((a) => a.id !== app.id);
     setTimeout(refreshApps, 1500);
   } else {
-    toast(`Could not uninstall ${app.name}${res.code ? ` (exit ${res.code})` : ''}. It may need administrator rights.`, 'error', 5500);
+    const why = res.declined
+      ? 'Administrator permission was declined.'
+      : res.code === 1603 || res.code === 1730
+        ? 'Windows says it needs administrator rights.'
+        : res.code === 1605
+          ? 'Windows says it is no longer installed — refresh the list.'
+          : res.error || 'The uninstaller reported an error.';
+    toast(`Couldn’t uninstall ${app.name}${res.code && !res.declined ? ` (exit ${res.code})` : ''}. ${why}`, 'error', 6000);
     btn.disabled = false;
     btn.textContent = 'Uninstall';
   }
@@ -1428,6 +2303,7 @@ async function findJunkFiles() {
   try {
     state.junk = await md.scan.junk();
     renderJunk();
+    animateRows('junk');
   } catch (e) {
     toast(e.message, 'error');
   } finally {
@@ -1517,149 +2393,193 @@ async function trashSelectedJunk() {
 // ------------------------------------------------------------
 // AI auto-organize
 // ------------------------------------------------------------
-async function openOrganize() {
-  if (!state.scan) { toast('Run a scan first', 'info'); return; }
-  if (!state.settings.geminiApiKey) {
-    toast('Add your Gemini API key in Settings first', 'error', 4500);
-    switchView('settings');
-    return;
-  }
-  const folder = currentFolder();
-  const backdrop = $('#organize-backdrop');
-  backdrop.hidden = false;
-  $('#organize-loading').hidden = false;
-  $('#organize-plan').hidden = true;
-  $('#organize-apply').hidden = true;
-  $('#organize-title').textContent = 'AI organisation plan';
-  $('#organize-sub').textContent = `Planning a tidy structure for “${folder.name}”…`;
-
-  // Surface an existing undo (from a previous organise) even before planning.
-  const u = await md.organize.canUndo();
-  $('#organize-undo').hidden = !u.canUndo;
-
-  try {
-    const res = await md.organize.propose(folder.path);
-    if (!res.ok) {
-      $('#organize-loading').hidden = true;
-      $('#organize-plan').hidden = false;
-      $('#organize-plan').innerHTML = `<p class="setting-desc">${escapeHtml(res.error)}</p>`;
-      return;
-    }
-    state.organizePlan = res;
-    renderOrganizePlan(res);
-  } catch (e) {
-    $('#organize-loading').hidden = true;
-    $('#organize-plan').hidden = false;
-    $('#organize-plan').innerHTML = `<p class="setting-desc">${escapeHtml(e.message)}</p>`;
-  }
-}
-
-function renderOrganizePlan(res) {
-  $('#organize-loading').hidden = true;
-  const plan = $('#organize-plan');
-  plan.hidden = false;
-  plan.innerHTML = '';
-
-  if (!res.moves.length) {
-    plan.innerHTML = '<p class="setting-desc">The AI didn’t suggest any moves for this folder — it may already be tidy.</p>';
-    return;
-  }
-  const folderCount = new Set(res.moves.map((m) => m.folder)).size;
-  $('#organize-sub').textContent = `${res.moves.length} of ${res.totalFiles} files → ${folderCount} new folder${folderCount === 1 ? '' : 's'}. Review and apply.`;
-
-  const byFolder = new Map();
-  res.moves.forEach((m, i) => {
-    if (!byFolder.has(m.folder)) byFolder.set(m.folder, []);
-    byFolder.get(m.folder).push({ ...m, idx: i });
-  });
-
-  byFolder.forEach((moves, folder) => {
-    const total = moves.reduce((s, m) => s + m.size, 0);
-    const g = document.createElement('div');
-    g.className = 'organize-group';
-    const head = document.createElement('div');
-    head.className = 'organize-group-head';
-    head.innerHTML = `<span class="og-folder">${escapeHtml(folder)}</span><span class="og-meta">${moves.length} files · ${formatBytes(total)}</span>`;
-    g.appendChild(head);
-    moves.forEach((m) => {
-      const row = document.createElement('div');
-      row.className = 'organize-move';
-      row.innerHTML = `
-        <input type="checkbox" checked data-idx="${m.idx}">
-        <span class="om-name">${escapeHtml(m.name)}</span>
-        <span class="om-reason" title="${escapeHtml(m.reason)}">${escapeHtml(m.reason)}</span>`;
-      row.querySelector('input').addEventListener('change', updateOrganizeApply);
-      g.appendChild(row);
-    });
-    plan.appendChild(g);
-  });
-
-  $('#organize-apply').hidden = false;
-  updateOrganizeApply();
-}
-
-function updateOrganizeApply() {
-  const checked = $$('#organize-plan input:checked');
-  const btn = $('#organize-apply');
-  btn.disabled = checked.length === 0;
-  btn.textContent = checked.length ? `Apply ${checked.length} moves` : 'Apply moves';
-}
-
-async function applyOrganize() {
-  const checked = $$('#organize-plan input:checked');
-  const moves = checked.map((c) => state.organizePlan.moves[Number(c.dataset.idx)]).filter(Boolean);
-  if (!moves.length) return;
-  const btn = $('#organize-apply');
-  btn.disabled = true;
-  btn.textContent = 'Applying…';
-
-  const res = await md.organize.apply(moves.map((m) => ({ from: m.from, to: m.to })));
-  const okCount = res.results.filter((r) => r.ok).length;
-  res.results.filter((r) => r.ok).forEach((r) => removeFromTree(r.from));
-  afterMutation();
-
-  $('#organize-plan').innerHTML = `
-    <div class="organize-result">
-      <div class="or-big">✨</div>
-      <p><strong>${okCount}</strong> of ${moves.length} files organised into subfolders.</p>
-      <p class="setting-desc">Rescan to see the new structure in the graph and treemap.</p>
-    </div>`;
-  $('#organize-apply').hidden = true;
-  $('#organize-undo').hidden = !res.canUndo;
-  toast(`Organised ${okCount} files into folders`, okCount ? 'success' : 'error');
-}
-
-async function undoOrganize() {
-  const btn = $('#organize-undo');
-  btn.disabled = true;
-  btn.textContent = 'Undoing…';
-  const res = await md.organize.undo();
-  btn.disabled = false;
-  btn.textContent = 'Undo last organise';
-  if (!res.ok) { toast(res.error || 'Nothing to undo', 'error'); return; }
-  const okCount = res.results.filter((r) => r.ok).length;
-  $('#organize-undo').hidden = true;
-  toast(`Undid ${okCount} moves — files restored`, 'success');
-  closeOrganize();
-}
-
-function closeOrganize() {
-  $('#organize-backdrop').hidden = true;
-}
 
 // ------------------------------------------------------------
 // View switching
 // ------------------------------------------------------------
+// ---- Floating "Ask AI" pill + panel -----------------------------------------
+const PILL_POS_KEY = 'moondrive-ai-pill-pos';
+const PILL_HIDDEN_KEY = 'moondrive-ai-pill-hidden';
+
+function pillPos() {
+  try {
+    const p = JSON.parse(localStorage.getItem(PILL_POS_KEY) || 'null');
+    return p && typeof p.x === 'number' && typeof p.y === 'number' ? p : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+/** Place the pill at its saved spot (stored as viewport fractions), clamped on-screen. */
+function placePill() {
+  const pill = $('#ai-pill');
+  const pos = pillPos();
+  if (!pos) {
+    pill.classList.remove('moved');
+    pill.style.left = pill.style.top = pill.style.bottom = '';
+    return;
+  }
+  const r = pill.getBoundingClientRect();
+  const w = r.width || 240;
+  const h = r.height || 42;
+  const x = Math.min(Math.max(pos.x * innerWidth, w / 2 + 8), innerWidth - w / 2 - 8);
+  const y = Math.min(Math.max(pos.y * innerHeight, h / 2 + 60), innerHeight - h / 2 - 8);
+  pill.classList.add('moved');
+  pill.style.left = `${x}px`;
+  pill.style.top = `${y}px`;
+  pill.style.bottom = 'auto';
+}
+
+function setPillVisible(show) {
+  localStorage.setItem(PILL_HIDDEN_KEY, show ? '0' : '1');
+  syncPill();
+  const box = $('#show-ai-pill');
+  if (box) box.checked = show;
+}
+
+function syncPill() {
+  const hiddenByUser = localStorage.getItem(PILL_HIDDEN_KEY) === '1';
+  // No pill while the panel is open or on the full assistant page.
+  $('#ai-pill').hidden = hiddenByUser || !$('#ai-panel').hidden || onAssistantPage();
+}
+
+/** Open/close the floating assistant. Anchors the panel to the pill's position. */
+function toggleAiPanel(force) {
+  const panel = $('#ai-panel');
+  const open = typeof force === 'boolean' ? force : panel.hidden;
+  if (open === !panel.hidden) {
+    if (open) $('#chat-text').focus();
+    return;
+  }
+  if (open && onAssistantPage()) {
+    $('#chat-text').focus(); // the full page already shows the chat
+    return;
+  }
+  if (open) {
+    mountChat('panel');
+    const pill = $('#ai-pill');
+    const r = pill.hidden ? null : pill.getBoundingClientRect();
+    panel.hidden = false;
+    const pw = panel.offsetWidth;
+    const ph = panel.offsetHeight;
+    const cx = r ? r.left + r.width / 2 : innerWidth / 2;
+    const left = Math.min(Math.max(cx - pw / 2, 12), innerWidth - pw - 12);
+    // Prefer opening upwards from the pill; drop below it if there's no room.
+    let top = r ? r.bottom - ph : innerHeight - ph - 22;
+    if (r && top < 64) top = Math.min(r.top, innerHeight - ph - 12);
+    panel.style.left = `${left}px`;
+    panel.style.top = `${Math.max(64, top)}px`;
+    renderProviderBadge();
+    if (motion()) motion().pop(panel, { from: 'bottom' });
+    setTimeout(() => $('#chat-text').focus(), 30);
+  } else {
+    panel.hidden = true;
+  }
+  syncPill();
+}
+
+function onAssistantPage() {
+  const v = $('.view.active');
+  return !!v && v.dataset.view === 'assistant';
+}
+
+/** Move the single chat element (log, input, history) to the page or the panel. */
+function mountChat(where) {
+  const chat = $('.chat');
+  const target = where === 'page' ? $('#assistant-slot') : $('#ai-panel');
+  if (chat.parentElement !== target) target.appendChild(chat);
+  const log = $('#chat-log');
+  requestAnimationFrame(() => (log.scrollTop = log.scrollHeight));
+}
+
+function bindAiPill() {
+  const pill = $('#ai-pill');
+  let drag = null;
+  pill.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || e.target.closest('#ai-pill-hide')) return;
+    const r = pill.getBoundingClientRect();
+    drag = { sx: e.clientX, sy: e.clientY, dx: e.clientX - (r.left + r.width / 2), dy: e.clientY - (r.top + r.height / 2), moved: false };
+    pill.setPointerCapture(e.pointerId);
+  });
+  pill.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    if (!drag.moved && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 5) return;
+    drag.moved = true;
+    pill.classList.add('dragging');
+    localStorage.setItem(PILL_POS_KEY, JSON.stringify({ x: (e.clientX - drag.dx) / innerWidth, y: (e.clientY - drag.dy) / innerHeight }));
+    placePill();
+  });
+  const end = () => {
+    if (!drag) return;
+    const wasDrag = drag.moved;
+    drag = null;
+    pill.classList.remove('dragging');
+    if (!wasDrag) toggleAiPanel(true);
+  };
+  pill.addEventListener('pointerup', end);
+  pill.addEventListener('pointercancel', () => {
+    drag = null;
+    pill.classList.remove('dragging');
+  });
+  pill.addEventListener('dblclick', () => {
+    localStorage.removeItem(PILL_POS_KEY);
+    placePill();
+  });
+  pill.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      toggleAiPanel(true);
+    }
+  });
+  $('#ai-pill-hide').addEventListener('click', (e) => {
+    e.stopPropagation();
+    setPillVisible(false);
+    toast('Pill hidden — Ctrl+J still opens the assistant (show it again in Settings → Appearance)', 'info', 4200);
+  });
+  $('#ai-panel-close').addEventListener('click', () => toggleAiPanel(false));
+  $('#ai-panel-expand').addEventListener('click', () => switchView('assistant'));
+  $('#show-ai-pill').checked = localStorage.getItem(PILL_HIDDEN_KEY) !== '1';
+  $('#show-ai-pill').addEventListener('change', (e) => setPillVisible(e.target.checked));
+  window.addEventListener('resize', placePill);
+  placePill();
+  syncPill();
+}
+
 function switchView(view) {
   $$('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
+  const prev = $('.view.active');
   $$('.view').forEach((v) => v.classList.toggle('active', v.dataset.view === view));
+  // The folder tree sits at the bottom of whichever right panel is showing.
+  const treePanel = view === 'treemap' ? $('#treemap-details-panel') : view === 'graph' ? $('#details-panel') : null;
+  if (treePanel && $('#folder-tree') && $('#folder-tree').parentElement !== treePanel) treePanel.appendChild($('#folder-tree'));
+  if ((view === 'graph' || view === 'treemap') && typeof dockLegend === 'function') dockLegend(view);
+  const next = $(`.view[data-view="${view}"]`);
+  if (motion() && next && next !== prev) {
+    motion().viewIn(next);
+    animateRows(view);
+  }
+  if (view === 'assistant') {
+    if (!$('#ai-panel').hidden) toggleAiPanel(false);
+    mountChat('page');
+    renderProviderBadge();
+    setTimeout(() => $('#chat-text').focus(), 30);
+  }
+  if ($('#ai-pill')) syncPill();
   if (view === 'largest') renderLargest();
   if (view === 'duplicates' && !state.duplicates) $('#dupes-summary').textContent = 'Click “Find duplicates” to scan for repeated files.';
   if (view === 'junk' && !state.junk) $('#junk-summary').textContent = 'Click “Scan for junk” to find caches, temp files and build artifacts.';
   if (view === 'updates' && !state.updates) checkUpdates();
   if (view === 'startup' && !state.startup) refreshStartup();
   if (view === 'apps' && !state.apps) refreshApps();
-  if (view === 'history') loadHistory();
+  if (view === 'history') {
+    loadHistory();
+    renderAutoScans();
+  }
+  if (view === 'backups') renderBackups();
+  if (view === 'organize') renderOrganizePage();
+  if (view === 'changes') renderChanges();
+  if (view === 'activity') renderActivity();
+  if (view === 'settings') renderMcpCard();
   if (view === 'treemap' && treemap) {
     // The canvas has no size while hidden — measure and lay out now it's visible.
     requestAnimationFrame(() => {
@@ -1678,6 +2598,7 @@ function switchView(view) {
 // ------------------------------------------------------------
 function bindUI() {
   $$('.nav-item').forEach((b) => b.addEventListener('click', () => switchView(b.dataset.view)));
+  bindAiPill();
 
   $('#add-folder-btn').addEventListener('click', pickFolder);
   $('#add-root-btn').addEventListener('click', grantRoot);
@@ -1691,6 +2612,24 @@ function bindUI() {
   });
 
   $('#scan-cancel').addEventListener('click', () => md.scan.cancel());
+  $('#scan-status').addEventListener('click', (e) => {
+    if (e.target.closest('#ss-cancel')) {
+      md.scan.cancel(); // the next queued scan (if any) starts afterwards
+      return;
+    }
+    const x = e.target.closest('.ss-q-x');
+    if (x) {
+      scanQueue.splice(Number(x.dataset.i), 1);
+      renderScanQueue();
+      return;
+    }
+    switchView('graph');
+  });
+  $('#saved-banner-rescan').addEventListener('click', () => {
+    $('#saved-banner').hidden = true;
+    if (state.scan) startScan(state.scan.root.path);
+  });
+  $('#saved-banner-dismiss').addEventListener('click', () => ($('#saved-banner').hidden = true));
   $('#scan-banner-cancel').addEventListener('click', () => md.scan.cancel());
   $('#drive-changed-rescan').addEventListener('click', () => {
     $('#drive-changed').hidden = true;
@@ -1707,12 +2646,19 @@ function bindUI() {
   // largest / dupes
   $('#largest-trash-selected').addEventListener('click', trashSelectedLargest);
   $('#find-dupes').addEventListener('click', findDuplicates);
+  $('#folder-switch').addEventListener('click', (e) => openFolderMenu(e.currentTarget));
+  document.addEventListener('click', (e) => {
+    if (!$('#folder-menu').hidden && !e.target.closest('#folder-menu, #folder-switch, .tl-change')) closeFolderMenu();
+  });
+  window.addEventListener('resize', closeFolderMenu);
   $('#dupes-trash-selected').addEventListener('click', trashSelectedDupes);
 
   // updates (winget)
   $('#check-updates').addEventListener('click', checkUpdates);
   $('#updates-upgrade-selected').addEventListener('click', upgradeSelectedUpdates);
   $('#updates-upgrade-all').addEventListener('click', upgradeAllUpdates);
+  $('#updates-stop-all').addEventListener('click', stopAllUpgrades);
+  md.winget.onStatus(onUpgradeStatus);
 
   // startup apps
   $('#refresh-startup').addEventListener('click', refreshStartup);
@@ -1734,11 +2680,16 @@ function bindUI() {
   $('#find-junk').addEventListener('click', findJunkFiles);
   $('#junk-trash-selected').addEventListener('click', trashSelectedJunk);
 
-  // auto-organize
-  $('#organize-btn').addEventListener('click', openOrganize);
-  $('#organize-cancel').addEventListener('click', closeOrganize);
-  $('#organize-apply').addEventListener('click', applyOrganize);
-  $('#organize-undo').addEventListener('click', undoOrganize);
+  // folder organizer + schedules/backups/MCP live in organize-ui.js / automation.js
+  bindOrganizer();
+  initAutomation();
+  initNavigator();
+  initPolish();
+  initChanges();
+  initActivity();
+  $('#changes-rescan').addEventListener('click', () => {
+    if (state.scan && !state.scanning) startScan(state.scan.root.path);
+  });
 
   // chat
   $('#chat-form').addEventListener('submit', (e) => {
@@ -1756,8 +2707,31 @@ function bindUI() {
     b.addEventListener('click', () => sendChat(b.dataset.prompt))
   );
 
+  $('#chat-clear').addEventListener('click', clearChat);
+  $('#assistant-provider').addEventListener('click', () => switchView('settings'));
+  state.chatIntroEl = $('.chat-intro');
+
   // settings
   $('#save-ai').addEventListener('click', saveAiSettings);
+  $$('#ai-provider-seg button').forEach((b) => b.addEventListener('click', () => setProviderUI(b.dataset.provider)));
+  $('#chatgpt-login').addEventListener('click', chatgptLogin);
+  $('#chatgpt-cancel').addEventListener('click', () => md.chatgpt.cancelLogin());
+  $('#chatgpt-import').addEventListener('click', chatgptImport);
+  $('#chatgpt-logout').addEventListener('click', chatgptLogout);
+  $('#chatgpt-model').addEventListener('change', describeChatgptModel);
+  $('#chatgpt-models-refresh').addEventListener('click', () => loadChatgptModels({ refresh: true }));
+  $('#motion-pref').addEventListener('change', async (e) => {
+    state.settings = await md.settings.set('motionPreference', e.target.value);
+    if (motion()) {
+      motion().setPreference(e.target.value);
+      motion().viewIn($('.view.active'));
+    }
+    toast('Animation setting saved', 'info', 1600);
+  });
+  $('#fast-windows-scan').addEventListener('change', async (e) => {
+    state.settings = await md.settings.set('fastWindowsScan', e.target.checked);
+    toast('Scan setting saved', 'info', 1600);
+  });
   $('#toggle-key').addEventListener('click', () => {
     const inp = $('#gemini-key');
     inp.type = inp.type === 'password' ? 'text' : 'password';
@@ -1795,12 +2769,56 @@ function bindUI() {
     state.settings = await md.settings.set('graphSpacing', Number(e.target.value));
   });
 
-  // keyboard: Escape closes whichever modal is open
+  // keyboard shortcuts
+  const views = ['graph', 'treemap', 'largest', 'history', 'duplicates', 'junk', 'assistant', 'updates', 'startup'];
+  const openView = switchView;
   document.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape') return;
-    if (!$('#modal-backdrop').hidden) $('#modal-cancel').click();
-    else if (!$('#prompt-backdrop').hidden) $('#prompt-cancel').click();
-    else if (!$('#organize-backdrop').hidden) closeOrganize();
+    const modalOpen = !$('#modal-backdrop').hidden || !$('#prompt-backdrop').hidden || !$('#organize-backdrop').hidden || !$('#job-backdrop').hidden;
+    if (e.key === 'Escape') {
+      if (!$('#folder-menu').hidden) {
+        closeFolderMenu();
+        return;
+      }
+      if (!$('#ai-panel').hidden && modalOpen === false) {
+        toggleAiPanel(false);
+        return;
+      }
+      if (!$('#modal-backdrop').hidden) $('#modal-cancel').click();
+      else if (!$('#prompt-backdrop').hidden) $('#prompt-cancel').click();
+      else if (!$('#organize-backdrop').hidden) closeOrganize();
+      else if (!$('#job-backdrop').hidden) closeJobModal();
+      else if (state.scanning) md.scan.cancel();
+      return;
+    }
+    if (modalOpen) return;
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'j') {
+      e.preventDefault();
+      toggleAiPanel();
+      return;
+    }
+    if (mod && !e.shiftKey && e.key.toLowerCase() === 'f') {
+      e.preventDefault();
+      focusSearch();
+      return;
+    }
+    if (mod && /^[1-9]$/.test(e.key)) {
+      e.preventDefault();
+      openView(views[Number(e.key) - 1]);
+    } else if (mod && e.key === ',') {
+      e.preventDefault();
+      switchView('settings');
+    } else if (mod && e.key.toLowerCase() === 'r') {
+      e.preventDefault(); // never reload the window; rescan instead
+      if (state.scan && !state.scanning) startScan(state.scan.root.path);
+    } else if (
+      (e.key === 'Backspace' || (e.altKey && e.key === 'ArrowUp')) &&
+      !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName) &&
+      state.navStack.length > 1
+    ) {
+      e.preventDefault();
+      onNodeEnter({ _up: true });
+    }
   });
 }
 

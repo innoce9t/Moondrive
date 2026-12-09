@@ -160,11 +160,11 @@ Rules:
 - Do not propose deleting anything. Only moves into new subfolders of the current folder.`;
 
 /**
- * Ask Gemini for an organisation plan for one folder's direct children.
+ * Ask the configured AI provider (via `generate`) for an organisation plan for one folder's direct children.
  * Returns { folders: string[], moves: [{file, folder, reason}] }.
  * The caller MUST validate every referenced file against the real listing.
  */
-async function proposeOrganization({ apiKey, model = DEFAULT_MODEL, folderName, files }) {
+async function proposeOrganization({ generate: gen, folderName, files }) {
   const list = files
     .slice(0, 300)
     .map((f) => `- ${f.name} [${f.category}, ${f.size} bytes]`)
@@ -172,9 +172,7 @@ async function proposeOrganization({ apiKey, model = DEFAULT_MODEL, folderName, 
 
   const userMsg = `Folder: ${folderName}\nFiles (${files.length}):\n${list}\n\nReturn the JSON plan.`;
 
-  const text = await generate({
-    apiKey,
-    model,
+  const text = await gen({
     systemPrompt: ORGANIZE_SYSTEM_PROMPT,
     messages: [{ role: 'user', content: userMsg }],
   });

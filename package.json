@@ -1,7 +1,7 @@
 {
   "name": "moondrive",
-  "version": "1.0.0",
-  "description": "Moondrive — a sandboxed drive organizer that scans your disks, visualises files as a navigable node graph, and uses Gemini AI to help you clean up and organise your data.",
+  "version": "1.1.0",
+  "description": "Moondrive — a sandboxed drive organizer that scans your disks, visualises files as a navigable node graph, and uses AI (Gemini or your ChatGPT subscription) to help you clean up and organise your data.",
   "main": "src/main/main.js",
   "author": "Moondrive",
   "license": "MIT",
@@ -9,7 +9,8 @@
     "start": "electron .",
     "dev": "electron . --dev",
     "pack": "electron-builder --dir",
-    "dist": "electron-builder"
+    "dist": "electron-builder",
+    "demo:folder": "node scripts/make-demo-folder.js"
   },
   "build": {
     "appId": "com.moondrive.app",
@@ -19,16 +20,34 @@
       "assets/**/*",
       "package.json"
     ],
+    "asarUnpack": [
+      "src/main/win-fast-scan.ps1"
+    ],
     "directories": {
       "output": "release"
     },
-    "mac": { "category": "public.app-category.utilities" },
-    "win": { "target": "nsis" },
-    "linux": { "target": "AppImage", "category": "Utility" }
+    "mac": {
+      "category": "public.app-category.utilities",
+      "icon": "assets/icon.png"
+    },
+    "win": {
+      "target": "nsis",
+      "icon": "assets/icon.ico"
+    },
+    "linux": {
+      "target": "AppImage",
+      "category": "Utility",
+      "icon": "assets/icon.png"
+    }
   },
   "devDependencies": {
     "electron": "^31.0.0",
     "electron-builder": "^24.13.3"
   },
-  "dependencies": {}
+  "dependencies": {
+    "gsap": "^3.15.1"
+  },
+  "allowScripts": {
+    "electron@31.7.7": true
+  }
 }
