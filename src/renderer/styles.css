@@ -1196,3 +1196,24 @@ body:has(.modal-backdrop:not([hidden])) .ai-pill { display: none; }
 .ft-more { font-size: 11px; color: var(--text-faint); padding: 3px 6px 3px calc(24px + var(--d) * 12px); }
 .search-results { z-index: 400; }
 .ft-caret { font-size: 13px; line-height: 1; }
+
+/* ---------- Organize page ---------- */
+.org-page-empty { font-size: 13px; color: var(--text-dim); padding: 18px 4px; }
+.org-hero { display: flex; align-items: center; gap: 18px; padding: 18px 20px; border-radius: 16px; border: 1px solid rgba(61,123,255,0.35);
+  background: linear-gradient(135deg, rgba(61,123,255,0.14), rgba(139,92,246,0.08)); margin-bottom: 20px; }
+.org-hero-ico { font-size: 30px; }
+.org-hero-main { flex: 1; min-width: 0; }
+.org-hero-main h3 { font-size: 16px; margin-bottom: 4px; }
+.org-hero-main p { font-size: 12.5px; color: var(--text-dim); line-height: 1.55; }
+.org-hero-actions { display: flex; flex-direction: column; gap: 8px; flex: none; }
+.org-hero-actions .primary-btn { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.org-cands-head { font-size: 13px; font-weight: 650; margin-bottom: 8px; }
+.org-cands-head small { font-weight: 400; color: var(--text-faint); }
+.org-cands { display: flex; flex-direction: column; gap: 6px; }
+.org-cand { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-radius: 12px; border: 1px solid var(--stroke); background: var(--panel); }
+.org-cand:hover { border-color: var(--stroke-strong); }
+.org-cand-main { flex: 1; min-width: 0; }
+.org-cand-name { font-size: 13.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.org-cand-path { font-size: 11.5px; color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.org-cand-stats { font-size: 12px; color: var(--text-dim); text-align: right; flex: none; line-height: 1.45; }
+.org-cand-stats small { color: var(--text-faint); }

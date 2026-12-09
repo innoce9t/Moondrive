@@ -42,6 +42,9 @@
         <button class="nav-item" data-view="junk">
           <span class="nav-ico">⌫</span><span class="nav-label">Junk &amp; cache</span><kbd>6</kbd>
         </button>
+        <button class="nav-item" data-view="organize">
+          <span class="nav-ico">✨</span><span class="nav-label">Organize</span>
+        </button>
         <button class="nav-item" data-view="assistant">
           <span class="nav-ico">✦</span><span class="nav-label">AI assistant</span><kbd>7</kbd>
         </button>
@@ -301,6 +304,18 @@
 <div class="target-line" data-target-line></div>
         <div id="junk-summary" class="dupes-summary"></div>
         <div class="table-wrap"><div id="junk-list"></div></div>
+      </section>
+
+      <!-- View: Organize -->
+      <section class="view view-list" data-view="organize">
+        <div class="list-head">
+          <h2>Organize</h2>
+          <div class="list-tools">
+            <button class="ghost-btn" id="org-page-undo" hidden>Undo last organize</button>
+          </div>
+        </div>
+        <div class="target-line" data-target-line></div>
+        <div class="org-page" id="org-page"></div>
       </section>
 
       <!-- View: Assistant -->

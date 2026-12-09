@@ -95,6 +95,7 @@ const api = {
 
   organize: {
     interview: (folderPath) => ipcRenderer.invoke('organize:interview', folderPath),
+    candidates: () => ipcRenderer.invoke('organize:candidates'),
     propose: (folderPath, answers) => ipcRenderer.invoke('organize:propose', { folderPath, answers }),
     apply: (folderPath, moves) => ipcRenderer.invoke('organize:apply', { folderPath, moves }),
     undo: () => ipcRenderer.invoke('organize:undo'),

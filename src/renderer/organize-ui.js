@@ -278,6 +278,7 @@ async function applyOrganizer() {
     </div>`;
   $('#organize-undo').hidden = !res.canUndo;
   toast(`Organized ${ok} item${ok === 1 ? '' : 's'}`, ok ? 'success' : 'error');
+  if ($('.view.active') && $('.view.active').dataset.view === 'organize') renderOrganizePage();
 }
 
 async function undoOrganizer() {
@@ -334,4 +335,74 @@ function bindOrganizer() {
   });
   $('#organize-apply').addEventListener('click', applyOrganizer);
   $('#organize-undo').addEventListener('click', undoOrganizer);
+  $('#org-page-undo').addEventListener('click', async () => {
+    await undoOrganizer();
+    renderOrganizePage();
+  });
+}
+
+
+// ---- Organize page ---------------------------------------------------------------
+async function renderOrganizePage() {
+  const el = $('#org-page');
+  if (!el) return;
+  const u = await md.organize.canUndo();
+  $('#org-page-undo').hidden = !u.canUndo;
+  if (!state.scan) {
+    el.innerHTML = '<div class="org-page-empty">Scan a folder first — then Moondrive suggests which folders need tidying.</div>';
+    return;
+  }
+  if (state.scanning) {
+    el.innerHTML = '<div class="org-page-empty">Waiting for the scan to finish…</div>';
+    return;
+  }
+  const here = currentFolder() && !currentFolder()._synthetic ? currentFolder() : state.scan.root;
+  el.innerHTML = `
+    <div class="org-hero">
+      <div class="org-hero-ico">✨</div>
+      <div class="org-hero-main">
+        <h3>Tidy a folder with AI</h3>
+        <p>Moondrive asks a few questions (group similar files? what is this folder for?), then shows the current and proposed layout side by side. Nothing moves until you apply, and Undo puts everything back.</p>
+      </div>
+      <div class="org-hero-actions">
+        <button class="primary-btn" id="org-page-here" title="${escapeHtml(here.path)}">Organize “${escapeHtml(here.name || basename(here.path) || here.path)}”</button>
+        <button class="ghost-btn" id="org-page-pick">Choose another folder…</button>
+      </div>
+    </div>
+    <div class="org-cands-head">Folders that could use it <small>— most loose files first</small></div>
+    <div class="org-cands" id="org-cands"><div class="org-page-empty">Looking for messy folders…</div></div>`;
+  $('#org-page-here').onclick = () => openOrganizer(here.path, here.name || basename(here.path));
+  $('#org-page-pick').onclick = () => {
+    focusSearch();
+    toast('Search for a folder, open it, then use ✨ in the sidebar tree', 'info', 4000);
+  };
+  const res = await md.organize.candidates();
+  const box = $('#org-cands');
+  if (!box) return;
+  if (!res.ok || !res.folders.length) {
+    box.innerHTML = '<div class="org-page-empty">No messy folders found here — nothing has lots of loose files. You can still organize any folder from the sidebar tree.</div>';
+    return;
+  }
+  const rootLen = res.root.replace(/[\\/]+$/, '').length;
+  box.innerHTML = res.folders
+    .map(
+      (f, i) => `
+    <div class="org-cand" data-i="${i}">
+      <span class="oc-ico">📁</span>
+      <div class="org-cand-main">
+        <div class="org-cand-name">${escapeHtml(f.name)}</div>
+        <div class="org-cand-path">${escapeHtml(f.path.slice(rootLen).replace(/^[\\/]/, '') || f.path)}</div>
+      </div>
+      <div class="org-cand-stats"><b>${formatNumber(f.files)}</b> loose files · ${formatNumber(f.dirs)} folders<br><small>${f.kinds.map(escapeHtml).join(', ') || 'mixed'} · ${formatBytes(f.size)}</small></div>
+      <button class="ghost-btn org-cand-open" title="Show in graph">Open</button>
+      <button class="primary-btn org-cand-go">✨ Organize</button>
+    </div>`
+    )
+    .join('');
+  box.querySelectorAll('.org-cand').forEach((row) => {
+    const f = res.folders[Number(row.dataset.i)];
+    row.querySelector('.org-cand-go').onclick = () => openOrganizer(f.path, f.name);
+    row.querySelector('.org-cand-open').onclick = () => goToPath(f.path, { type: 'dir' });
+  });
+  if (motion()) motion().rows(box.querySelectorAll('.org-cand'), { max: 20 });
 }

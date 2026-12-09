@@ -2394,6 +2394,7 @@ function switchView(view) {
     renderAutoScans();
   }
   if (view === 'backups') renderBackups();
+  if (view === 'organize') renderOrganizePage();
   if (view === 'settings') renderMcpCard();
   if (view === 'treemap' && treemap) {
     // The canvas has no size while hidden — measure and lay out now it's visible.

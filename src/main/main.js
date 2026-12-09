@@ -844,6 +844,45 @@ env = { ELECTRON_RUN_AS_NODE = "1" }`;
 
   ipcMain.handle('organize:canUndo', () => ({ canUndo: !!lastOrganizeBatch }));
 
+  // Folders that would benefit most from organising: lots of loose files at
+  // their top level. Skips caches, hidden/tool folders, project internals and
+  // anything organize refuses (drive roots, system folders, the user folder).
+  ipcMain.handle('organize:candidates', () => {
+    if (!lastScan) return { ok: false, error: 'No scan loaded.' };
+    const SKIP = new Set(['node_modules', '.git', 'dist', 'build', 'out', 'target', 'cache', '.cache', 'caches', '__pycache__', 'venv', '.venv', 'vendor', 'packages', 'bin', 'obj', 'src', 'lib', 'assets', 'public']);
+    const isProject = (n) => (n.children || []).some((c) => ['package.json', '.git', 'cargo.toml', 'pyproject.toml', 'go.mod', '.sln', 'pom.xml'].includes(String(c.name).toLowerCase()));
+    const out = [];
+    const stack = [lastScan.root];
+    while (stack.length) {
+      const n = stack.pop();
+      if (n.type !== 'dir' || !n.children) continue;
+      const name = String(n.name || '').toLowerCase();
+      if (n !== lastScan.root && (SKIP.has(name) || name.startsWith('.') || name.startsWith('$'))) continue;
+      if (isProject(n)) continue; // code projects have their own structure
+      let files = 0;
+      let dirs = 0;
+      let looseBytes = 0;
+      let userFiles = 0; // documents, photos, videos, music, archives — not app data
+      const cats = new Set();
+      for (const c of n.children) {
+        if (c.type === 'dir') {
+          dirs++;
+          stack.push(c);
+        } else {
+          files++;
+          looseBytes += c.size || 0;
+          if (c.category) cats.add(c.category);
+          if (['document', 'image', 'video', 'audio', 'archive'].includes(c.category)) userFiles++;
+        }
+      }
+      if (userFiles < 8 || organizer.organizeBlockedReason(n.path)) continue;
+      // More loose files and more mixed types = messier.
+      out.push({ path: n.path, name: n.name || n.path, size: n.size, files, dirs, looseBytes, kinds: [...cats].slice(0, 6), score: userFiles * (1 + cats.size / 2) });
+    }
+    out.sort((a, b) => b.score - a.score);
+    return { ok: true, root: lastScan.root.path, folders: out.slice(0, 30) };
+  });
+
   // --- File operations (all sandbox-gated) --------------------------------
   ipcMain.handle('fs:trash', async (_e, targetPath) => {
     if (!store.isPathAllowed(targetPath)) {
