@@ -8,6 +8,8 @@
 
 const { spawn, execFile } = require('child_process');
 const os = require('os');
+const fs = require('fs');
+const path = require('path');
 
 const IS_WIN = process.platform === 'win32';
 
@@ -494,10 +496,46 @@ function buildUninstallCommand(app) {
   return str;
 }
 
+let elevatedCache = null;
+/** Is Moondrive itself running as administrator? (fltmc only succeeds when elevated.) */
+async function isElevated() {
+  if (elevatedCache === null) elevatedCache = (await run('fltmc', [], { timeout: 10000 })).code === 0;
+  return elevatedCache;
+}
+
+/**
+ * Run an uninstall command elevated: Windows shows its UAC prompt, and we wait
+ * for the uninstaller to finish. The command goes through a temp .cmd file so
+ * vendor quoting survives untouched. Exit 1223 = the user declined the prompt.
+ */
+function runElevated(cmd) {
+  const file = path.join(os.tmpdir(), `moondrive-uninstall-${process.pid}-${Date.now()}.cmd`);
+  fs.writeFileSync(file, `@echo off\r\n${cmd}\r\nexit /b %errorlevel%\r\n`);
+  const q = (s) => "'" + s.replace(/'/g, "''") + "'";
+  const script =
+    `try { $p = Start-Process -FilePath 'cmd.exe' -ArgumentList ('/d /c ""' + ${q(file)} + '""') -Verb RunAs -WindowStyle Hidden -Wait -PassThru; exit $p.ExitCode } catch { exit 1223 }`;
+  return run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script], {
+    timeout: 30 * 60000,
+  }).then((res) => {
+    fs.unlink(file, () => {});
+    return res.code;
+  });
+}
+
 async function uninstallApp(app, onLine) {
   if (!IS_WIN) return { supported: false, reason: 'Uninstalling apps is only available on Windows.' };
   const cmd = buildUninstallCommand(app);
   if (!cmd) return { supported: true, ok: false, error: 'No uninstall command is registered for this app.' };
+
+  // Apps installed for all users need admin rights to remove. A silent MSI
+  // can't ask for them itself (it just fails with 1603), so ask Windows first.
+  if (app.scope === 'machine' && !(await isElevated())) {
+    onLine && onLine(`Asking Windows for administrator permission to remove ${app.name}…`);
+    const code = await runElevated(cmd);
+    if (code === 1223) return { supported: true, ok: false, code, declined: true };
+    onLine && onLine(code === 0 ? 'Uninstaller finished.' : `Uninstaller exited with code ${code}.`);
+    return { supported: true, ok: code === 0 || code === 3010, code, restart: code === 3010 };
+  }
 
   return new Promise((resolve) => {
     // chcp 65001 so any UTF-8 output from the vendor uninstaller reads cleanly.

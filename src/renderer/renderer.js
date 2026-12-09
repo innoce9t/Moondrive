@@ -2204,14 +2204,21 @@ async function uninstallApp(app, tr) {
     return;
   }
   if (res.ok) {
-    toast(`Uninstalled ${app.name}`, 'success');
+    toast(`Uninstalled ${app.name}${res.restart ? ' — restart Windows to finish' : ''}`, 'success');
     tr.style.opacity = '0.4';
     btn.textContent = 'Removed';
     // Drop it from the cached list and refresh shortly.
     if (state.apps) state.apps.items = state.apps.items.filter((a) => a.id !== app.id);
     setTimeout(refreshApps, 1500);
   } else {
-    toast(`Could not uninstall ${app.name}${res.code ? ` (exit ${res.code})` : ''}. It may need administrator rights.`, 'error', 5500);
+    const why = res.declined
+      ? 'Administrator permission was declined.'
+      : res.code === 1603 || res.code === 1730
+        ? 'Windows says it needs administrator rights.'
+        : res.code === 1605
+          ? 'Windows says it is no longer installed — refresh the list.'
+          : res.error || 'The uninstaller reported an error.';
+    toast(`Couldn’t uninstall ${app.name}${res.code && !res.declined ? ` (exit ${res.code})` : ''}. ${why}`, 'error', 6000);
     btn.disabled = false;
     btn.textContent = 'Uninstall';
   }
