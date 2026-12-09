@@ -1217,3 +1217,9 @@ body:has(.modal-backdrop:not([hidden])) .ai-pill { display: none; }
 .org-cand-path { font-size: 11.5px; color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .org-cand-stats { font-size: 12px; color: var(--text-dim); text-align: right; flex: none; line-height: 1.45; }
 .org-cand-stats small { color: var(--text-faint); }
+
+/* Folder tree pinned to the bottom of the right panel */
+.details { display: flex; flex-direction: column; }
+.details > .details-empty, .details > .details-content { flex: none; }
+.details > .folder-tree { flex: none; margin: auto -8px -8px; }
+.details > .folder-tree .ft-list { max-height: 42vh; }

@@ -2371,6 +2371,9 @@ function switchView(view) {
   $$('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
   const prev = $('.view.active');
   $$('.view').forEach((v) => v.classList.toggle('active', v.dataset.view === view));
+  // The folder tree sits at the bottom of whichever right panel is showing.
+  const treePanel = view === 'treemap' ? $('#treemap-details-panel') : view === 'graph' ? $('#details-panel') : null;
+  if (treePanel && $('#folder-tree') && $('#folder-tree').parentElement !== treePanel) treePanel.appendChild($('#folder-tree'));
   const next = $(`.view[data-view="${view}"]`);
   if (motion() && next && next !== prev) {
     motion().viewIn(next);
