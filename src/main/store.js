@@ -34,6 +34,11 @@ class Store {
       savedScans: {}, // resolvedPath -> { path, savedAt, files, totalSize, bytes } (scan cache index)
       lastOpenedScan: null, // folder whose saved scan is restored on launch
       scanHistory: [], // [{ path, timestamp, files, dirs, totalSize, byCategory }]
+      keepInTray: true, // closing the window hides to the tray so schedules keep running
+      startWithWindows: false,
+      trayHintShown: false,
+      scanSchedules: [], // [{ id, path, schedule, lastRun, nextRun, lastResult, lastOk }]
+      backups: [], // [{ id, name, source, dest, keep, skipCaches, schedule, lastRun, nextRun, lastResult, lastOk }]
     };
     this._load();
   }

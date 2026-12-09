@@ -93,8 +93,9 @@ const api = {
   },
 
   organize: {
-    propose: (folderPath) => ipcRenderer.invoke('organize:propose', folderPath),
-    apply: (moves) => ipcRenderer.invoke('organize:apply', moves),
+    interview: (folderPath) => ipcRenderer.invoke('organize:interview', folderPath),
+    propose: (folderPath, answers) => ipcRenderer.invoke('organize:propose', { folderPath, answers }),
+    apply: (folderPath, moves) => ipcRenderer.invoke('organize:apply', { folderPath, moves }),
     undo: () => ipcRenderer.invoke('organize:undo'),
     canUndo: () => ipcRenderer.invoke('organize:canUndo'),
   },
@@ -128,6 +129,41 @@ const api = {
       ipcRenderer.on('apps:progress', listener);
       return () => ipcRenderer.removeListener('apps:progress', listener);
     },
+  },
+  schedules: {
+    list: () => ipcRenderer.invoke('schedules:list'),
+    saveScan: (item) => ipcRenderer.invoke('schedules:saveScan', item),
+    deleteScan: (id) => ipcRenderer.invoke('schedules:deleteScan', id),
+    runNow: (key) => ipcRenderer.invoke('schedules:runNow', key),
+    onChanged: (cb) => {
+      const l = () => cb();
+      ipcRenderer.on('schedules:changed', l);
+      return () => ipcRenderer.removeListener('schedules:changed', l);
+    },
+    onScan: (cb) => {
+      const l = (_e, d) => cb(d);
+      ipcRenderer.on('schedule:scan', l);
+      return () => ipcRenderer.removeListener('schedule:scan', l);
+    },
+  },
+  backups: {
+    save: (set) => ipcRenderer.invoke('backups:save', set),
+    remove: (id) => ipcRenderer.invoke('backups:delete', id),
+    run: (id) => ipcRenderer.invoke('backups:run', id),
+    cancel: (id) => ipcRenderer.invoke('backups:cancel', id),
+    snapshots: (id) => ipcRenderer.invoke('backups:snapshots', id),
+    openSnapshot: (id, name) => ipcRenderer.invoke('backups:openSnapshot', { id, name }),
+    pickDest: () => ipcRenderer.invoke('backups:pickDest'),
+    onProgress: (cb) => {
+      const l = (_e, d) => cb(d);
+      ipcRenderer.on('backup:progress', l);
+      return () => ipcRenderer.removeListener('backup:progress', l);
+    },
+  },
+  mcp: {
+    info: () => ipcRenderer.invoke('mcp:info'),
+    copy: (text) => ipcRenderer.invoke('mcp:copy', text),
+    addToClaude: () => ipcRenderer.invoke('mcp:addToClaude'),
   },
 };
 

@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Tray, Menu, nativeImage, Notification, clipboard } = require('electron');
 const path = require('path');
 const os = require('os');
 const fs = require('fs');
@@ -14,8 +14,20 @@ const gemini = require('./gemini');
 const chatgpt = require('./chatgpt');
 const { Store } = require('./store');
 const systemTools = require('./system-tools');
+const { Scheduler, cleanSchedule, nextRunOf, describe: describeSchedule } = require('./scheduler');
+const backup = require('./backup');
+const organizer = require('./organize');
+const crypto = require('crypto');
 
 const isDev = process.argv.includes('--dev');
+// Launched by Windows at sign-in: start in the tray without showing the window.
+const startHidden = process.argv.includes('--hidden');
+
+let tray = null;
+let scheduler = null;
+let isQuitting = false;
+/** Running backups by set id, so they can be cancelled. */
+const runningBackups = new Map();
 
 let mainWindow = null;
 let store = null;
@@ -60,7 +72,20 @@ function createWindow() {
 
   mainWindow.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
 
-  mainWindow.once('ready-to-show', () => mainWindow.show());
+  mainWindow.once('ready-to-show', () => {
+    if (!startHidden) mainWindow.show();
+  });
+
+  // Closing hides to the tray (when enabled) so scheduled scans/backups keep running.
+  mainWindow.on('close', (e) => {
+    if (isQuitting || !store || store.get('keepInTray') === false) return;
+    e.preventDefault();
+    mainWindow.hide();
+    if (!store.get('trayHintShown')) {
+      store.set('trayHintShown', true);
+      notify('Moondrive is still running', 'Scheduled scans and backups keep running in the tray. Right-click the tray icon to quit.');
+    }
+  });
   if (isDev) mainWindow.webContents.openDevTools({ mode: 'detach' });
 
   mainWindow.on('closed', () => {
@@ -71,11 +96,26 @@ function createWindow() {
 // Windows groups taskbar entries and notifications by this id; match the build appId.
 if (process.platform === 'win32') app.setAppUserModelId('com.moondrive.app');
 
+// One Moondrive at a time: a second launch just shows the running one.
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => showWindow());
+}
+
+app.on('before-quit', () => {
+  isQuitting = true;
+});
+
 app.whenReady().then(() => {
+  if (!gotLock) return;
   store = new Store(path.join(app.getPath('userData'), 'moondrive-settings.json'));
   scanCache = new ScanCache(path.join(app.getPath('userData'), 'scan-cache'));
   registerIpc();
   createWindow();
+  createTray();
+  startScheduler();
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
@@ -85,6 +125,143 @@ app.whenReady().then(() => {
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
+
+function showWindow() {
+  if (!mainWindow) createWindow();
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+function notify(title, body) {
+  try {
+    if (Notification.isSupported()) new Notification({ title, body, icon: appIconPath() }).show();
+  } catch (e) {
+    /* notifications are best-effort */
+  }
+}
+
+function appIconPath() {
+  return path.join(__dirname, '..', '..', 'assets', process.platform === 'win32' ? 'icon.ico' : 'icon.png');
+}
+
+function createTray() {
+  try {
+    let img = nativeImage.createFromPath(appIconPath());
+    if (process.platform !== 'win32') img = img.resize({ width: 18, height: 18 });
+    tray = new Tray(img);
+  } catch (e) {
+    console.warn('[moondrive] tray unavailable:', e.message);
+    return;
+  }
+  tray.setToolTip('Moondrive');
+  tray.on('click', () => showWindow());
+  refreshTrayMenu();
+}
+
+function refreshTrayMenu() {
+  if (!tray) return;
+  const backups = store.get('backups') || [];
+  const scans = store.get('scanSchedules') || [];
+  const nextJobs = [...scans.map((s) => ({ label: `Scan ${s.path}`, next: s.nextRun })), ...backups.map((b) => ({ label: `Back up ${b.name}`, next: b.nextRun }))]
+    .filter((j) => j.next)
+    .sort((a, b) => a.next - b.next)
+    .slice(0, 3);
+  const menu = Menu.buildFromTemplate([
+    { label: 'Open Moondrive', click: () => showWindow() },
+    { type: 'separator' },
+    ...(nextJobs.length
+      ? [{ label: 'Next scheduled', enabled: false }, ...nextJobs.map((j) => ({ label: `${j.label} — ${new Date(j.next).toLocaleString()}`, enabled: false })), { type: 'separator' }]
+      : []),
+    ...(backups.length
+      ? [{ label: 'Back up now', submenu: backups.map((b) => ({ label: b.name, click: () => scheduler && scheduler.runNow(`backup:${b.id}`) })) }, { type: 'separator' }]
+      : []),
+    { label: 'Quit Moondrive', click: () => { isQuitting = true; app.quit(); } },
+  ]);
+  tray.setContextMenu(menu);
+}
+
+// ---------------------------------------------------------------------------
+// Scheduler: scheduled scans + backups
+// ---------------------------------------------------------------------------
+function listJobs() {
+  return [
+    ...(store.get('scanSchedules') || []).map((s) => ({ key: `scan:${s.id}`, kind: 'scan', item: s, schedule: s.schedule, lastRun: s.lastRun, nextRun: s.nextRun })),
+    ...(store.get('backups') || []).map((b) => ({ key: `backup:${b.id}`, kind: 'backup', item: b, schedule: b.schedule, lastRun: b.lastRun, nextRun: b.nextRun })),
+  ];
+}
+
+function updateJob(key, patch) {
+  const [kind, id] = key.split(':');
+  const listKey = kind === 'scan' ? 'scanSchedules' : 'backups';
+  const list = (store.get(listKey) || []).map((x) => (x.id === id ? { ...x, ...patch } : x));
+  store.set(listKey, list);
+  sendToUi('schedules:changed', {});
+  refreshTrayMenu();
+}
+
+function sendToUi(channel, data) {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, data);
+}
+
+async function runJob(job) {
+  if (job.kind === 'scan') {
+    if (!store.isPathAllowed(job.item.path)) return { ok: false, error: 'folder is no longer granted' };
+    if (!mainWindow) createWindow();
+    // The window's scan queue runs it (after any scan in progress).
+    sendToUi('schedule:scan', { path: job.item.path });
+    return { ok: true, summary: 'Scan started' };
+  }
+  return runBackupSet(job.item, { scheduled: true });
+}
+
+async function runBackupSet(set, { scheduled = false } = {}) {
+  if (runningBackups.has(set.id)) return { ok: false, error: 'This backup is already running.' };
+  const run = { cancelled: false };
+  runningBackups.set(set.id, run);
+  sendToUi('backup:progress', { id: set.id, running: true, files: 0, bytesCopied: 0 });
+  try {
+    const res = await backup.runBackup(set, {
+      isCancelled: () => run.cancelled,
+      onProgress: (p) => sendToUi('backup:progress', { id: set.id, running: true, ...p }),
+    });
+    sendToUi('backup:progress', { id: set.id, running: false, result: res });
+    if (res.ok) {
+      if (scheduled || !mainWindow || !mainWindow.isVisible()) notify(`Backup “${set.name}” finished`, res.summary);
+    } else if (!res.cancelled) notify(`Backup “${set.name}” failed`, res.error || 'Unknown error');
+    return res;
+  } catch (e) {
+    sendToUi('backup:progress', { id: set.id, running: false, result: { ok: false, error: e.message } });
+    notify(`Backup “${set.name}” failed`, e.message);
+    return { ok: false, error: e.message };
+  } finally {
+    runningBackups.delete(set.id);
+  }
+}
+
+function startScheduler() {
+  scheduler = new Scheduler({ listJobs, updateJob, runJob });
+  scheduler.start();
+}
+
+function newId() {
+  return crypto.randomBytes(6).toString('hex');
+}
+
+// ---------------------------------------------------------------------------
+// MCP server registration info
+// ---------------------------------------------------------------------------
+function mcpLaunch() {
+  const script = app.isPackaged
+    ? path.join(process.resourcesPath, 'app.asar', 'src', 'mcp', 'server.js')
+    : path.join(__dirname, '..', 'mcp', 'server.js');
+  return { command: process.execPath, args: [script], env: { ELECTRON_RUN_AS_NODE: '1' } };
+}
+
+function claudeConfigPath() {
+  const base = process.platform === 'win32' ? process.env.APPDATA : process.platform === 'darwin' ? path.join(os.homedir(), 'Library', 'Application Support') : path.join(os.homedir(), '.config');
+  return path.join(base, 'Claude', 'claude_desktop_config.json');
+}
 
 // ---------------------------------------------------------------------------
 // IPC
@@ -111,8 +288,14 @@ function registerIpc() {
       'useWorkers',
       'watchDrive',
       'graphSpacing',
+      'keepInTray',
+      'startWithWindows',
     ];
     if (!allowed.includes(key)) throw new Error(`Setting "${key}" is not writable.`);
+    if (key === 'startWithWindows') {
+      if (!app.isPackaged) throw new Error('“Start with Windows” works in the installed app only.');
+      app.setLoginItemSettings({ openAtLogin: !!value, args: ['--hidden'] });
+    }
     store.set(key, value);
     return store.getAll();
   });
@@ -321,68 +504,115 @@ function registerIpc() {
   });
 
   // --- AI auto-organise ---------------------------------------------------
-  ipcMain.handle('organize:propose', async (_e, folderPath) => {
-    if (!lastScan) throw new Error('Run a scan first.');
+  // Step 1: the AI looks at the folder (files + subfolders) and asks questions.
+  ipcMain.handle('organize:interview', async (_e, folderPath) => {
+    if (!lastScan) return { ok: false, error: 'Run a scan first.' };
     const ready = aiReadyError();
     if (ready) return { ok: false, error: ready };
+    const blocked = organizer.organizeBlockedReason(folderPath);
+    if (blocked) return { ok: false, error: blocked };
+    if (!store.isPathAllowed(folderPath)) return { ok: false, error: 'That folder is outside the folders you granted.' };
+    const node = findNodeByPath(lastScan.root, folderPath);
+    if (!node) return { ok: false, error: 'Folder not found in the current scan.' };
+    const items = (node.children || []).filter((c) => !organizer.isProtectedName(c.name));
+    if (items.length < 2) return { ok: false, error: 'There’s nothing here to organise yet.' };
+    try {
+      const res = await organizer.interview({ generate: (args) => aiGenerate(args), folderName: node.name || folderPath, node });
+      return { ok: true, folderPath, ...res, itemCount: items.length };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
 
-    const folder = findNodeByPath(lastScan.root, folderPath) || lastScan.root;
-    const files = (folder.children || []).filter((c) => c.type === 'file');
-    if (!files.length) return { ok: false, error: 'This folder has no loose files to organise.' };
+  // Step 2: with the answers, propose moves (validated against the real listing).
+  ipcMain.handle('organize:propose', async (_e, { folderPath, answers }) => {
+    if (!lastScan) return { ok: false, error: 'Run a scan first.' };
+    const ready = aiReadyError();
+    if (ready) return { ok: false, error: ready };
+    const blocked = organizer.organizeBlockedReason(folderPath);
+    if (blocked) return { ok: false, error: blocked };
+    const node = findNodeByPath(lastScan.root, folderPath);
+    if (!node) return { ok: false, error: 'Folder not found in the current scan.' };
 
     let plan;
     try {
-      plan = await gemini.proposeOrganization({
-        generate: (args) => aiGenerate(args),
-        folderName: folder.name || folderPath,
-        files: files.map((f) => ({ name: f.name, category: f.category, size: f.size })),
-      });
+      plan = await organizer.propose({ generate: (args) => aiGenerate(args), folderName: node.name || folderPath, node, answers });
     } catch (err) {
       return { ok: false, error: err.message };
     }
 
-    // Validate every proposed move against the real file listing + sandbox.
-    const byName = new Map(files.map((f) => [f.name, f]));
+    const items = (node.children || []).filter((c) => !organizer.isProtectedName(c.name));
+    const byName = new Map(items.map((c) => [c.name, c]));
     const seen = new Set();
+    const targets = new Set();
     const moves = [];
+    const skipped = [];
     for (const m of plan.moves) {
-      const file = byName.get(m.file);
-      if (!file || seen.has(m.file)) continue;
-      const subfolder = sanitizeFolderName(m.folder);
-      if (!subfolder) continue;
-      const to = path.join(folderPath, subfolder, file.name);
-      if (path.resolve(to) === path.resolve(file.path)) continue; // no-op
+      const item = byName.get(m && m.item);
+      if (!item || seen.has(item.name)) continue;
+      const segs = organizer.cleanDest(m.to);
+      if (!segs.length) continue;
+      const destDir = path.join(folderPath, ...segs);
+      const to = path.join(destDir, item.name);
+      if (path.resolve(destDir) === path.resolve(path.dirname(item.path))) continue; // already there
+      if (item.type === 'dir' && (path.resolve(destDir) + path.sep).toLowerCase().startsWith((path.resolve(item.path) + path.sep).toLowerCase())) {
+        skipped.push({ name: item.name, reason: 'would move a folder into itself' });
+        continue;
+      }
       if (!store.isPathAllowed(to)) continue;
-      seen.add(m.file);
-      moves.push({ from: file.path, to, name: file.name, folder: subfolder, size: file.size, reason: String(m.reason || '').slice(0, 140) });
+      if (targets.has(to.toLowerCase()) || fs.existsSync(to)) {
+        skipped.push({ name: item.name, reason: `“${segs.join('/')}/${item.name}” already exists` });
+        continue;
+      }
+      seen.add(item.name);
+      targets.add(to.toLowerCase());
+      moves.push({
+        from: item.path,
+        to,
+        name: item.name,
+        kind: item.type === 'dir' ? 'folder' : 'file',
+        dest: segs.join('/'),
+        newFolder: !fs.existsSync(path.join(folderPath, segs[0])),
+        size: item.size,
+        category: item.category || 'folder',
+        reason: String(m.reason || '').slice(0, 140),
+      });
     }
-    return { ok: true, folderPath, moves, totalFiles: files.length };
+    // The current layout, for the old-vs-new comparison.
+    const current = (node.children || [])
+      .slice()
+      .sort((x, y) => (x.type === y.type ? y.size - x.size : x.type === 'dir' ? -1 : 1))
+      .map((c) => ({ name: c.name, kind: c.type === 'dir' ? 'folder' : 'file', size: c.size, category: c.category || 'folder', protected: organizer.isProtectedName(c.name) }));
+    return { ok: true, folderPath, summary: plan.summary, moves, skipped, current };
   });
 
-  ipcMain.handle('organize:apply', async (_e, moves) => {
+  ipcMain.handle('organize:apply', async (_e, { folderPath, moves }) => {
     const results = [];
     const done = [];
     for (const mv of moves) {
       if (!store.isPathAllowed(mv.from) || !store.isPathAllowed(mv.to)) {
-        results.push({ from: mv.from, ok: false, error: 'outside sandbox' });
+        results.push({ from: mv.from, ok: false, error: 'outside the granted folders' });
+        continue;
+      }
+      if (organizer.isProtectedName(path.basename(mv.from))) {
+        results.push({ from: mv.from, ok: false, error: 'protected item' });
         continue;
       }
       try {
+        // Never overwrite: Windows rename would silently replace an existing file.
+        if (fs.existsSync(mv.to)) throw new Error('something with that name is already there');
         await fsp.mkdir(path.dirname(mv.to), { recursive: true });
         await fsp.rename(mv.from, mv.to);
-        if (lastScan) {
-          removeFromMainTree(lastScan.root, mv.from);
-          scheduleCacheSave();
-        }
         results.push({ from: mv.from, to: mv.to, ok: true });
         done.push({ from: mv.from, to: mv.to });
       } catch (e) {
         results.push({ from: mv.from, ok: false, error: e.message });
       }
     }
-    // Record for undo (reverse direction).
-    lastOrganizeBatch = done.length ? { moves: done } : null;
-    return { ok: true, results, canUndo: !!lastOrganizeBatch };
+    lastOrganizeBatch = done.length ? { moves: done, folderPath } : null;
+    // Re-read just this folder so the graph shows the new layout right away.
+    const refreshed = folderPath && done.length ? await refreshFolderInScan(folderPath) : null;
+    return { ok: true, results, canUndo: !!lastOrganizeBatch, refreshed };
   });
 
   ipcMain.handle('organize:undo', async () => {
@@ -412,8 +642,147 @@ function registerIpc() {
         /* leave non-empty dirs alone */
       }
     }
+    const folderPath = lastOrganizeBatch.folderPath;
     lastOrganizeBatch = null;
-    return { ok: true, results };
+    const refreshed = folderPath ? await refreshFolderInScan(folderPath) : null;
+    return { ok: true, results, refreshed };
+  });
+
+  // --- Scheduled scans ------------------------------------------------------
+  const publicJobs = () => ({
+    scans: (store.get('scanSchedules') || []).map((s) => ({ ...s, description: describeSchedule(s.schedule) })),
+    backups: (store.get('backups') || []).map((b) => ({ ...b, description: describeSchedule(b.schedule), running: runningBackups.has(b.id) })),
+  });
+  ipcMain.handle('schedules:list', () => publicJobs());
+  ipcMain.handle('schedules:saveScan', (_e, item) => {
+    if (!item || !item.path || !store.isPathAllowed(item.path)) throw new Error('Choose a folder you’ve granted access to.');
+    const list = store.get('scanSchedules') || [];
+    const schedule = cleanSchedule(item.schedule);
+    const existing = item.id && list.find((x) => x.id === item.id);
+    const next = { ...(existing || {}), id: existing ? existing.id : newId(), path: item.path, schedule, nextRun: nextRunOf(schedule) };
+    store.set('scanSchedules', existing ? list.map((x) => (x.id === next.id ? next : x)) : [...list, next]);
+    refreshTrayMenu();
+    return publicJobs();
+  });
+  ipcMain.handle('schedules:deleteScan', (_e, id) => {
+    store.set('scanSchedules', (store.get('scanSchedules') || []).filter((x) => x.id !== id));
+    refreshTrayMenu();
+    return publicJobs();
+  });
+  ipcMain.handle('schedules:runNow', async (_e, key) => {
+    if (!scheduler) return { ok: false };
+    scheduler.runNow(key); // progress arrives via events
+    return { ok: true };
+  });
+
+  // --- Backups -----------------------------------------------------------
+  ipcMain.handle('backups:save', (_e, set) => {
+    const err = backup.validateSet(set || {});
+    if (err) throw new Error(err);
+    if (!store.isPathAllowed(set.source)) throw new Error('Back up a folder you’ve granted access to.');
+    const list = store.get('backups') || [];
+    const schedule = cleanSchedule(set.schedule);
+    const existing = set.id && list.find((x) => x.id === set.id);
+    const next = {
+      ...(existing || {}),
+      id: existing ? existing.id : newId(),
+      name: backup.safeName(set.name || path.basename(set.source) || 'Backup'),
+      source: set.source,
+      dest: set.dest,
+      keep: Math.max(1, Math.min(365, Number(set.keep) || 10)),
+      skipCaches: set.skipCaches !== false,
+      schedule,
+      nextRun: nextRunOf(schedule),
+    };
+    store.set('backups', existing ? list.map((x) => (x.id === next.id ? next : x)) : [...list, next]);
+    refreshTrayMenu();
+    return publicJobs();
+  });
+  ipcMain.handle('backups:delete', (_e, id) => {
+    // Removes the backup job only — existing snapshots stay on disk.
+    store.set('backups', (store.get('backups') || []).filter((x) => x.id !== id));
+    refreshTrayMenu();
+    return publicJobs();
+  });
+  ipcMain.handle('backups:run', (_e, id) => {
+    if (!scheduler) return { ok: false };
+    scheduler.runNow(`backup:${id}`);
+    return { ok: true };
+  });
+  ipcMain.handle('backups:cancel', (_e, id) => {
+    const run = runningBackups.get(id);
+    if (run) run.cancelled = true;
+    return { ok: !!run };
+  });
+  ipcMain.handle('backups:snapshots', async (_e, id) => {
+    const set = (store.get('backups') || []).find((x) => x.id === id);
+    if (!set) return [];
+    return (await backup.listSnapshots(set)).map((s) => ({
+      name: s.name,
+      path: s.path,
+      files: s.manifest.files,
+      copied: s.manifest.copied,
+      linked: s.manifest.linked,
+      bytesCopied: s.manifest.bytesCopied,
+      totalBytes: s.manifest.totalBytes,
+      errors: (s.manifest.errors || []).length,
+      finishedAt: s.manifest.finishedAt,
+    }));
+  });
+  ipcMain.handle('backups:openSnapshot', async (_e, { id, name }) => {
+    const set = (store.get('backups') || []).find((x) => x.id === id);
+    if (!set || !/^\d{4}-\d{2}-\d{2}_\d{6}$/.test(name)) return { ok: false };
+    await shell.openPath(path.join(backup.setDir(set), name));
+    return { ok: true };
+  });
+  ipcMain.handle('backups:pickDest', async () => {
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'Choose where backups are stored (e.g. an external drive)',
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (result.canceled || !result.filePaths.length) return { canceled: true };
+    return { canceled: false, dir: result.filePaths[0] };
+  });
+
+  // --- MCP server ----------------------------------------------------------
+  ipcMain.handle('mcp:info', () => {
+    const launch = mcpLaunch();
+    const claudePath = claudeConfigPath();
+    let claudeInstalled = false;
+    let claudeConfigured = false;
+    try {
+      claudeInstalled = fs.existsSync(path.dirname(claudePath));
+      const cfg = JSON.parse(fs.readFileSync(claudePath, 'utf8'));
+      claudeConfigured = !!(cfg.mcpServers && cfg.mcpServers.moondrive);
+    } catch (e) {
+      /* no config yet */
+    }
+    const json = JSON.stringify({ mcpServers: { moondrive: launch } }, null, 2);
+    const toml = `[mcp_servers.moondrive]
+command = ${JSON.stringify(launch.command)}
+args = [${launch.args.map((a) => JSON.stringify(a)).join(', ')}]
+env = { ELECTRON_RUN_AS_NODE = "1" }`;
+    return { launch, json, toml, claudePath, claudeInstalled, claudeConfigured, packaged: app.isPackaged };
+  });
+  ipcMain.handle('mcp:copy', (_e, text) => {
+    clipboard.writeText(String(text || ''));
+    return { ok: true };
+  });
+  ipcMain.handle('mcp:addToClaude', async () => {
+    const file = claudeConfigPath();
+    let cfg = {};
+    try {
+      cfg = JSON.parse(await fsp.readFile(file, 'utf8'));
+      await fsp.copyFile(file, `${file}.moondrive-backup`); // keep the user's original
+    } catch (e) {
+      if (e.code !== 'ENOENT') {
+        if (e instanceof SyntaxError) return { ok: false, error: 'Claude’s config file isn’t valid JSON — add the snippet by hand.' };
+      }
+    }
+    cfg.mcpServers = { ...(cfg.mcpServers || {}), moondrive: mcpLaunch() };
+    await fsp.mkdir(path.dirname(file), { recursive: true });
+    await fsp.writeFile(file, JSON.stringify(cfg, null, 2));
+    return { ok: true, file };
   });
 
   ipcMain.handle('organize:canUndo', () => ({ canUndo: !!lastOrganizeBatch }));
@@ -733,6 +1102,60 @@ function aiGenerate({ systemPrompt, messages, onDelta }) {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+/**
+ * Re-scan one folder and splice the fresh subtree into the loaded scan, so
+ * changes (e.g. after organising) show without rescanning the whole drive.
+ * Returns the folder's new shallow children, or null.
+ */
+async function refreshFolderInScan(folderPath) {
+  if (!lastScan) return null;
+  const node = findNodeByPath(lastScan.root, folderPath);
+  if (!node) return null;
+  const s = store.getAll();
+  const opts = { followSymlinks: !!s.followSymlinks, skipSystemPaths: s.skipSystemPaths !== false, concurrency: 32 };
+  let result;
+  try {
+    const session = process.platform === 'win32' && s.fastWindowsScan !== false
+      ? new WinFastScanSession(folderPath, { ...opts, cacheDir: app.getPath('userData') })
+      : new ScanSession(folderPath, opts);
+    result = await session.run();
+  } catch (e) {
+    try {
+      result = await new ScanSession(folderPath, opts).run();
+    } catch (e2) {
+      return null;
+    }
+  }
+  const fresh = result.root;
+  const countFiles = (n) => {
+    let c = 0;
+    const st = [n];
+    while (st.length) {
+      const x = st.pop();
+      if (x.type === 'file') c++;
+      else if (x.children) for (const k of x.children) st.push(k);
+    }
+    return c;
+  };
+  const sizeDelta = fresh.size - node.size;
+  const fileDelta = countFiles(fresh) - countFiles(node);
+  node.children = fresh.children;
+  node.size = fresh.size;
+  node.childCount = (fresh.children || []).length;
+  // Ancestors' sizes include this folder.
+  let cur = lastScan.root;
+  while (cur && cur !== node) {
+    cur.size += sizeDelta;
+    cur = (cur.children || []).find((c) => c.type === 'dir' && (path.resolve(folderPath) + path.sep).toLowerCase().startsWith((path.resolve(c.path) + path.sep).toLowerCase()));
+  }
+  if (lastScan.stats) {
+    lastScan.stats.totalSize += sizeDelta;
+    lastScan.stats.files += fileDelta;
+  }
+  scheduleCacheSave();
+  return { path: node.path, size: node.size, children: node.children.map(shallowNode), totalSize: lastScan.stats.totalSize, files: lastScan.stats.files };
+}
 
 function findNodeByPath(root, target) {
   if (!root) return null;

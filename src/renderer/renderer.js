@@ -417,7 +417,6 @@ async function runScan(folderPath) {
     state.navStack = [];
     renderBreadcrumbs();
     $('#rescan-btn').disabled = true;
-    $('#organize-btn').disabled = true;
     $('#empty-state').classList.remove('hidden');
     runNextQueued();
     return;
@@ -445,7 +444,6 @@ function applyScanResult(result) {
   state.junk = null;
   $('#empty-state').classList.add('hidden');
   $('#rescan-btn').disabled = false;
-  $('#organize-btn').disabled = false;
   renderActiveFolder();
   updateTopStats();
   renderCurrentFolder();
@@ -470,7 +468,7 @@ function setScanningUI(on, folderPath) {
     if (motion()) motion().pop(card, { from: 'top' });
   }
   // Results-dependent actions wait for the scan to finish.
-  ['#rescan-btn', '#organize-btn', '#find-dupes', '#find-junk'].forEach((id) => {
+  ['#rescan-btn', '#find-dupes', '#find-junk'].forEach((id) => {
     const el = $(id);
     if (el) el.disabled = on || (!state.scan && id !== '#find-dupes' && id !== '#find-junk');
   });
@@ -731,6 +729,27 @@ function onNodeEnter(data) {
 function clearDetails() {
   $('#details-empty').hidden = false;
   $('#details-content').hidden = true;
+  renderDetailsHere();
+}
+
+/** With nothing selected, the details panel offers actions for the folder being viewed. */
+function renderDetailsHere() {
+  const el = $('#details-here');
+  if (!el) return;
+  const f = currentFolder();
+  if (!f || f._synthetic || state.scanning) {
+    el.innerHTML = '';
+    return;
+  }
+  const kids = f.children || [];
+  const dirs = kids.filter((c) => c.type === 'dir').length;
+  el.innerHTML = `
+    <div class="dh-label">This folder</div>
+    <div class="dh-name" title="${escapeHtml(f.path)}">${escapeHtml(f.name || basename(f.path) || f.path)}</div>
+    <div class="dh-meta">${formatBytes(f.size)} · ${formatNumber(kids.length - dirs)} files · ${formatNumber(dirs)} folders</div>
+    <button class="primary-btn organize-action" id="dh-organize">✨ Organize this folder…</button>
+    <p class="dh-hint">The AI asks a few questions, then shows the current and proposed layout side by side before anything moves.</p>`;
+  $('#dh-organize').onclick = () => openOrganizer(f.path, f.name);
 }
 function clearTmDetails() {
   $('#tm-details-empty').hidden = false;
@@ -762,6 +781,8 @@ function showDetails(data) {
 
   const isReal = !!data.path && !data._group && !data._synthetic;
   $('#details-enter').hidden = !(data.type === 'dir');
+  $('#details-organize').hidden = !(isReal && data.type === 'dir');
+  $('#details-organize').onclick = () => openOrganizer(data.path, data.name);
   $('#details-open').hidden = !(isReal && data.type === 'file');
   $('#details-rename').hidden = !isReal;
   $('#details-move').hidden = !isReal;
@@ -783,6 +804,8 @@ function showTmDetails(data) {
   if (motion()) motion().pop($('#tm-details-content'), { from: 'right' });
   const isReal = !!data.path && !data._synthetic;
   $('#tm-details-enter').hidden = !(data.type === 'dir');
+  $('#tm-details-organize').hidden = !(isReal && data.type === 'dir');
+  $('#tm-details-organize').onclick = () => openOrganizer(data.path, data.name);
   $('#tm-details-reveal').hidden = !isReal;
   $('#tm-details-trash').hidden = !isReal;
   $('#tm-details-enter').onclick = () => onNodeEnter(data);
@@ -2190,132 +2213,6 @@ async function trashSelectedJunk() {
 // ------------------------------------------------------------
 // AI auto-organize
 // ------------------------------------------------------------
-async function openOrganize() {
-  if (!state.scan) { toast('Run a scan first', 'info'); return; }
-  if (!ensureAiReady()) return;
-  const folder = currentFolder();
-  const backdrop = $('#organize-backdrop');
-  backdrop.hidden = false;
-    if (motion()) motion().modalIn(backdrop);
-  $('#organize-loading').hidden = false;
-  $('#organize-plan').hidden = true;
-  $('#organize-apply').hidden = true;
-  $('#organize-title').textContent = 'AI organisation plan';
-  $('#organize-sub').textContent = `Planning a tidy structure for “${folder.name}”…`;
-
-  // Surface an existing undo (from a previous organise) even before planning.
-  const u = await md.organize.canUndo();
-  $('#organize-undo').hidden = !u.canUndo;
-
-  try {
-    const res = await md.organize.propose(folder.path);
-    if (!res.ok) {
-      $('#organize-loading').hidden = true;
-      $('#organize-plan').hidden = false;
-      $('#organize-plan').innerHTML = `<p class="setting-desc">${escapeHtml(res.error)}</p>`;
-      return;
-    }
-    state.organizePlan = res;
-    renderOrganizePlan(res);
-  } catch (e) {
-    $('#organize-loading').hidden = true;
-    $('#organize-plan').hidden = false;
-    $('#organize-plan').innerHTML = `<p class="setting-desc">${escapeHtml(e.message)}</p>`;
-  }
-}
-
-function renderOrganizePlan(res) {
-  $('#organize-loading').hidden = true;
-  const plan = $('#organize-plan');
-  plan.hidden = false;
-  plan.innerHTML = '';
-
-  if (!res.moves.length) {
-    plan.innerHTML = '<p class="setting-desc">The AI didn’t suggest any moves for this folder — it may already be tidy.</p>';
-    return;
-  }
-  const folderCount = new Set(res.moves.map((m) => m.folder)).size;
-  $('#organize-sub').textContent = `${res.moves.length} of ${res.totalFiles} files → ${folderCount} new folder${folderCount === 1 ? '' : 's'}. Review and apply.`;
-
-  const byFolder = new Map();
-  res.moves.forEach((m, i) => {
-    if (!byFolder.has(m.folder)) byFolder.set(m.folder, []);
-    byFolder.get(m.folder).push({ ...m, idx: i });
-  });
-
-  byFolder.forEach((moves, folder) => {
-    const total = moves.reduce((s, m) => s + m.size, 0);
-    const g = document.createElement('div');
-    g.className = 'organize-group';
-    const head = document.createElement('div');
-    head.className = 'organize-group-head';
-    head.innerHTML = `<span class="og-folder">${escapeHtml(folder)}</span><span class="og-meta">${moves.length} files · ${formatBytes(total)}</span>`;
-    g.appendChild(head);
-    moves.forEach((m) => {
-      const row = document.createElement('div');
-      row.className = 'organize-move';
-      row.innerHTML = `
-        <input type="checkbox" checked data-idx="${m.idx}">
-        <span class="om-name">${escapeHtml(m.name)}</span>
-        <span class="om-reason" title="${escapeHtml(m.reason)}">${escapeHtml(m.reason)}</span>`;
-      row.querySelector('input').addEventListener('change', updateOrganizeApply);
-      g.appendChild(row);
-    });
-    plan.appendChild(g);
-  });
-
-  $('#organize-apply').hidden = false;
-  updateOrganizeApply();
-}
-
-function updateOrganizeApply() {
-  const checked = $$('#organize-plan input:checked');
-  const btn = $('#organize-apply');
-  btn.disabled = checked.length === 0;
-  btn.textContent = checked.length ? `Apply ${checked.length} moves` : 'Apply moves';
-}
-
-async function applyOrganize() {
-  const checked = $$('#organize-plan input:checked');
-  const moves = checked.map((c) => state.organizePlan.moves[Number(c.dataset.idx)]).filter(Boolean);
-  if (!moves.length) return;
-  const btn = $('#organize-apply');
-  btn.disabled = true;
-  btn.textContent = 'Applying…';
-
-  const res = await md.organize.apply(moves.map((m) => ({ from: m.from, to: m.to })));
-  const okCount = res.results.filter((r) => r.ok).length;
-  res.results.filter((r) => r.ok).forEach((r) => removeFromTree(r.from));
-  afterMutation();
-
-  $('#organize-plan').innerHTML = `
-    <div class="organize-result">
-      <div class="or-big">✨</div>
-      <p><strong>${okCount}</strong> of ${moves.length} files organised into subfolders.</p>
-      <p class="setting-desc">Rescan to see the new structure in the graph and treemap.</p>
-    </div>`;
-  $('#organize-apply').hidden = true;
-  $('#organize-undo').hidden = !res.canUndo;
-  toast(`Organised ${okCount} files into folders`, okCount ? 'success' : 'error');
-}
-
-async function undoOrganize() {
-  const btn = $('#organize-undo');
-  btn.disabled = true;
-  btn.textContent = 'Undoing…';
-  const res = await md.organize.undo();
-  btn.disabled = false;
-  btn.textContent = 'Undo last organise';
-  if (!res.ok) { toast(res.error || 'Nothing to undo', 'error'); return; }
-  const okCount = res.results.filter((r) => r.ok).length;
-  $('#organize-undo').hidden = true;
-  toast(`Undid ${okCount} moves — files restored`, 'success');
-  closeOrganize();
-}
-
-function closeOrganize() {
-  $('#organize-backdrop').hidden = true;
-}
 
 // ------------------------------------------------------------
 // View switching
@@ -2490,7 +2387,12 @@ function switchView(view) {
   if (view === 'updates' && !state.updates) checkUpdates();
   if (view === 'startup' && !state.startup) refreshStartup();
   if (view === 'apps' && !state.apps) refreshApps();
-  if (view === 'history') loadHistory();
+  if (view === 'history') {
+    loadHistory();
+    renderAutoScans();
+  }
+  if (view === 'backups') renderBackups();
+  if (view === 'settings') renderMcpCard();
   if (view === 'treemap' && treemap) {
     // The canvas has no size while hidden — measure and lay out now it's visible.
     requestAnimationFrame(() => {
@@ -2589,11 +2491,9 @@ function bindUI() {
   $('#find-junk').addEventListener('click', findJunkFiles);
   $('#junk-trash-selected').addEventListener('click', trashSelectedJunk);
 
-  // auto-organize
-  $('#organize-btn').addEventListener('click', openOrganize);
-  $('#organize-cancel').addEventListener('click', closeOrganize);
-  $('#organize-apply').addEventListener('click', applyOrganize);
-  $('#organize-undo').addEventListener('click', undoOrganize);
+  // folder organizer + schedules/backups/MCP live in organize-ui.js / automation.js
+  bindOrganizer();
+  initAutomation();
 
   // chat
   $('#chat-form').addEventListener('submit', (e) => {
@@ -2677,7 +2577,7 @@ function bindUI() {
   const views = ['graph', 'treemap', 'largest', 'history', 'duplicates', 'junk', 'assistant', 'updates', 'startup'];
   const openView = switchView;
   document.addEventListener('keydown', (e) => {
-    const modalOpen = !$('#modal-backdrop').hidden || !$('#prompt-backdrop').hidden || !$('#organize-backdrop').hidden;
+    const modalOpen = !$('#modal-backdrop').hidden || !$('#prompt-backdrop').hidden || !$('#organize-backdrop').hidden || !$('#job-backdrop').hidden;
     if (e.key === 'Escape') {
       if (!$('#folder-menu').hidden) {
         closeFolderMenu();
@@ -2690,6 +2590,7 @@ function bindUI() {
       if (!$('#modal-backdrop').hidden) $('#modal-cancel').click();
       else if (!$('#prompt-backdrop').hidden) $('#prompt-cancel').click();
       else if (!$('#organize-backdrop').hidden) closeOrganize();
+      else if (!$('#job-backdrop').hidden) closeJobModal();
       else if (state.scanning) md.scan.cancel();
       return;
     }

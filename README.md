@@ -78,11 +78,24 @@ removal goes to your system Trash, never a hard delete).
   bottom of the window (**Ctrl+J** — drag it anywhere, double-click to reset,
   hide it in Settings). The model list loads from your ChatGPT plan. It sees only *aggregate* stats and the *names* of your largest
   items — **never file contents**.
-- **✨ AI auto-organize (one click)** — the AI proposes a tidy set of subfolders
-  and assigns your loose files to them. You get a grouped **preview** with a
-  checkbox per move, apply exactly what you want, and there's a **one-click undo**
-  that moves everything back and removes the folders it created. Every proposed
-  move is validated against the real file listing and the sandbox before running.
+- **✨ Organize a folder (AI, questions first)** — select any folder (or use
+  *Organize this folder…* in the details panel). The AI looks at what's inside
+  and asks 2–4 questions — group similar files? what is this folder for? keep
+  that project intact? — then shows the **current and proposed layouts side by
+  side**, with a checkbox per move. Moves never overwrite anything, system and
+  program folders are off limits, and **Undo** puts everything back.
+- **⏰ Scheduled scans** — on *Scan history*, schedule rescans per folder (every
+  few hours, daily or on chosen weekdays). Missed runs catch up after launch.
+- **⛁ Versioned backups** — the *Backups* page keeps dated snapshot folders of a
+  folder on another drive, on a schedule. Unchanged files are hard-linked to the
+  previous snapshot, so each backup only takes the space of what changed; keep the
+  last *N*. Every snapshot is a plain folder you can open in Explorer.
+- **Runs in the tray** — closing the window keeps Moondrive (and its schedules)
+  running in the tray; optionally start with Windows. Both are in Settings.
+- **🔌 MCP server** — Claude Desktop, Codex, Cursor and other MCP apps can ask
+  about your drives using Moondrive's saved scans (sizes, largest files, search,
+  junk, duplicates, history). Read-only. *Settings → MCP server* adds it to Claude
+  Desktop in one click or copies the config.
 - **🧹 Junk & cache scanner** — instantly flags reclaimable clutter over the
   scanned tree (no extra disk I/O): dependency caches (`node_modules`), build
   artifacts (`build`/`dist`/`target`/`.next`…), temp files, logs, backups,
