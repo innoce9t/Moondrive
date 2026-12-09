@@ -42,8 +42,8 @@
         <button class="nav-item" data-view="junk">
           <span class="nav-ico">⌫</span><span class="nav-label">Junk &amp; cache</span><kbd>6</kbd>
         </button>
-        <button class="nav-item" data-view="assistant" data-opens="ai-panel">
-          <span class="nav-ico">✦</span><span class="nav-label">AI assistant</span><kbd>J</kbd>
+        <button class="nav-item" data-view="assistant">
+          <span class="nav-ico">✦</span><span class="nav-label">AI assistant</span><kbd>7</kbd>
         </button>
 
         <div class="nav-group">System</div>
@@ -284,6 +284,12 @@
 
       <!-- View: Assistant -->
       <!-- View: App updates (winget) -->
+      <!-- Full-page assistant. The chat itself is one element that moves between
+           this page and the floating panel, so both share the conversation. -->
+      <section class="view view-assistant" data-view="assistant">
+        <div class="assistant-slot" id="assistant-slot"></div>
+      </section>
+
       <section class="view view-list" data-view="updates">
         <div class="list-head">
           <h2>App updates <span class="win-tag">winget</span></h2>
@@ -536,7 +542,8 @@
   <div class="ai-panel" id="ai-panel" role="dialog" aria-label="AI assistant" hidden>
     <div class="ai-panel-head">
       <span class="ai-panel-title"><span class="ai-pill-ico">✦</span> AI assistant</span>
-      <span class="ai-panel-hint"><kbd>Ctrl J</kbd> to toggle · <kbd>Esc</kbd> to close</span>
+      <span class="ai-panel-hint"><kbd>Ctrl J</kbd> toggle · <kbd>Esc</kbd> close</span>
+      <button type="button" class="ai-panel-close" id="ai-panel-expand" title="Open as a full page (Ctrl+7)">⤢</button>
       <button type="button" class="ai-panel-close" id="ai-panel-close" title="Close (Esc)">✕</button>
     </div>
     <div class="chat">

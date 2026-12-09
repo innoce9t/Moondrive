@@ -2129,7 +2129,8 @@ function setPillVisible(show) {
 
 function syncPill() {
   const hiddenByUser = localStorage.getItem(PILL_HIDDEN_KEY) === '1';
-  $('#ai-pill').hidden = hiddenByUser || !$('#ai-panel').hidden;
+  // No pill while the panel is open or on the full assistant page.
+  $('#ai-pill').hidden = hiddenByUser || !$('#ai-panel').hidden || onAssistantPage();
 }
 
 /** Open/close the floating assistant. Anchors the panel to the pill's position. */
@@ -2140,7 +2141,12 @@ function toggleAiPanel(force) {
     if (open) $('#chat-text').focus();
     return;
   }
+  if (open && onAssistantPage()) {
+    $('#chat-text').focus(); // the full page already shows the chat
+    return;
+  }
   if (open) {
+    mountChat('panel');
     const pill = $('#ai-pill');
     const r = pill.hidden ? null : pill.getBoundingClientRect();
     panel.hidden = false;
@@ -2159,8 +2165,21 @@ function toggleAiPanel(force) {
   } else {
     panel.hidden = true;
   }
-  $$('.nav-item[data-opens="ai-panel"]').forEach((b) => b.classList.toggle('active', open));
   syncPill();
+}
+
+function onAssistantPage() {
+  const v = $('.view.active');
+  return !!v && v.dataset.view === 'assistant';
+}
+
+/** Move the single chat element (log, input, history) to the page or the panel. */
+function mountChat(where) {
+  const chat = $('.chat');
+  const target = where === 'page' ? $('#assistant-slot') : $('#ai-panel');
+  if (chat.parentElement !== target) target.appendChild(chat);
+  const log = $('#chat-log');
+  requestAnimationFrame(() => (log.scrollTop = log.scrollHeight));
 }
 
 function bindAiPill() {
@@ -2208,6 +2227,7 @@ function bindAiPill() {
     toast('Pill hidden — Ctrl+J still opens the assistant (show it again in Settings → Appearance)', 'info', 4200);
   });
   $('#ai-panel-close').addEventListener('click', () => toggleAiPanel(false));
+  $('#ai-panel-expand').addEventListener('click', () => switchView('assistant'));
   $('#show-ai-pill').checked = localStorage.getItem(PILL_HIDDEN_KEY) !== '1';
   $('#show-ai-pill').addEventListener('change', (e) => setPillVisible(e.target.checked));
   window.addEventListener('resize', placePill);
@@ -2224,6 +2244,13 @@ function switchView(view) {
     motion().viewIn(next);
     animateRows(view);
   }
+  if (view === 'assistant') {
+    if (!$('#ai-panel').hidden) toggleAiPanel(false);
+    mountChat('page');
+    renderProviderBadge();
+    setTimeout(() => $('#chat-text').focus(), 30);
+  }
+  if ($('#ai-pill')) syncPill();
   if (view === 'largest') renderLargest();
   if (view === 'duplicates' && !state.duplicates) $('#dupes-summary').textContent = 'Click “Find duplicates” to scan for repeated files.';
   if (view === 'junk' && !state.junk) $('#junk-summary').textContent = 'Click “Scan for junk” to find caches, temp files and build artifacts.';
@@ -2248,9 +2275,7 @@ function switchView(view) {
 // Bind UI
 // ------------------------------------------------------------
 function bindUI() {
-  $$('.nav-item').forEach((b) =>
-    b.addEventListener('click', () => (b.dataset.opens === 'ai-panel' ? toggleAiPanel() : switchView(b.dataset.view)))
-  );
+  $$('.nav-item').forEach((b) => b.addEventListener('click', () => switchView(b.dataset.view)));
   bindAiPill();
 
   $('#add-folder-btn').addEventListener('click', pickFolder);
@@ -2412,7 +2437,7 @@ function bindUI() {
 
   // keyboard shortcuts
   const views = ['graph', 'treemap', 'largest', 'history', 'duplicates', 'junk', 'assistant', 'updates', 'startup'];
-  const openView = (v) => (v === 'assistant' ? toggleAiPanel(true) : switchView(v));
+  const openView = switchView;
   document.addEventListener('keydown', (e) => {
     const modalOpen = !$('#modal-backdrop').hidden || !$('#prompt-backdrop').hidden || !$('#organize-backdrop').hidden;
     if (e.key === 'Escape') {

@@ -888,3 +888,7 @@ body:has(.modal-backdrop:not([hidden])) .ai-pill { display: none; }
 .ai-panel .chat-intro h2 { font-size: 18px; }
 .ai-panel .chat-orb { width: 56px; height: 56px; }
 .ai-panel .chat-intro p { font-size: 12.5px; }
+
+/* Full-page assistant hosts the same .chat element as the floating panel */
+.view-assistant { padding: 0; }
+.view-assistant .assistant-slot { flex: 1; display: flex; flex-direction: column; min-height: 0; height: 100%; }
