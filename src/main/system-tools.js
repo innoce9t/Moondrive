@@ -285,6 +285,7 @@ function explainWingetFailure(code, lines = []) {
   const out = (reason, hint) => ({ reason, hint, hex });
 
   if (has('version number cannot be determined')) return out('Installed version unknown', 'winget can’t read the installed version — update it from the app itself.');
+  if (has('does not apply to your system', 'does not apply to your system or requirements')) return out('Can’t update this install', 'It was installed outside winget (different installer type, scope or architecture). Update it from the app itself, or uninstall and reinstall it with winget.');
   if (has('no applicable upgrade', 'no newer package versions', 'no available upgrade')) return out('Already up to date', 'Refresh the list; this update may already be installed.');
   if (has('is pinned', 'package is pinned')) return out('Pinned in winget', 'Remove the pin with “winget pin remove” to upgrade it.');
   if (has('install technology is different', 'install technology of the newer version')) return out('Different installer type', 'Uninstall the current version, then install the new one.');
