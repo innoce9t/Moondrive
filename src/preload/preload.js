@@ -132,6 +132,10 @@ const api = {
       return () => ipcRenderer.removeListener('apps:progress', listener);
     },
   },
+  changes: {
+    summary: () => ipcRenderer.invoke('changes:summary'),
+    children: (folderPath) => ipcRenderer.invoke('changes:children', folderPath),
+  },
   schedules: {
     list: () => ipcRenderer.invoke('schedules:list'),
     saveScan: (item) => ipcRenderer.invoke('schedules:saveScan', item),

@@ -17,6 +17,7 @@ const systemTools = require('./system-tools');
 const { Scheduler, cleanSchedule, nextRunOf, describe: describeSchedule } = require('./scheduler');
 const backup = require('./backup');
 const organizer = require('./organize');
+const scanDiff = require('./scan-diff');
 const crypto = require('crypto');
 
 const isDev = process.argv.includes('--dev');
@@ -422,7 +423,7 @@ function registerIpc() {
       }
       lastScan = result;
       lastScan.savedAt = Date.now();
-      saveCurrentScan(); // in the background; the UI gets its result right away
+      saveCurrentScan({ rotate: true }); // in the background; the UI gets its result right away
       store.addScanHistory({
         path: folderPath,
         timestamp: Date.now(),
@@ -844,6 +845,30 @@ env = { ELECTRON_RUN_AS_NODE = "1" }`;
 
   ipcMain.handle('organize:canUndo', () => ({ canUndo: !!lastOrganizeBatch }));
 
+  ipcMain.handle('changes:summary', async () => {
+    if (!lastScan) return { ok: false, reason: 'no-scan' };
+    if (lastScan.cancelled) return { ok: false, reason: 'cancelled' };
+    const prev = await loadPreviousScan();
+    if (!prev) return { ok: false, reason: 'no-previous', root: lastScan.root.path };
+    const t0 = Date.now();
+    const d = scanDiff.diffTrees(prev.root, lastScan.root);
+    return {
+      ok: true,
+      root: lastScan.root.path,
+      before: { savedAt: prev.savedAt, size: prev.root.size, files: prev.stats && prev.stats.files },
+      after: { savedAt: lastScan.savedAt || Date.now(), size: lastScan.root.size, files: lastScan.stats && lastScan.stats.files },
+      ...d,
+      ms: Date.now() - t0,
+    };
+  });
+
+  ipcMain.handle('changes:children', async (_e, folderPath) => {
+    if (!lastScan) return { ok: false };
+    const prev = await loadPreviousScan();
+    if (!prev) return { ok: false };
+    return { ok: true, path: folderPath, children: scanDiff.childChanges(prev.root, lastScan.root, folderPath) };
+  });
+
   // Folders that would benefit most from organising: lots of loose files at
   // their top level. Skips caches, hidden/tool folders, project internals and
   // anything organize refuses (drive roots, system folders, the user folder).
@@ -1100,12 +1125,13 @@ env = { ELECTRON_RUN_AS_NODE = "1" }`;
 const MAX_SAVED_SCANS = 10;
 
 /** Write the current scan to disk and index it. Runs in the background. */
-async function saveCurrentScan() {
+async function saveCurrentScan({ rotate = false } = {}) {
   const scan = lastScan;
   if (!scan || scan.cancelled || !scanCache) return;
   try {
     scan.stats.totalSize = scan.root.size; // keep totals in step with trash/move edits
-    const { bytes } = await scanCache.save(scan);
+    const { bytes } = await scanCache.save(scan, {}, { rotate });
+    if (rotate) previousScan = null; // the comparison baseline just changed
     if (scan !== lastScan) return; // superseded while writing
     const key = path.resolve(scan.root.path);
     const saved = { ...(store.get('savedScans') || {}) };
@@ -1128,6 +1154,20 @@ async function saveCurrentScan() {
   } catch (e) {
     console.warn('[moondrive] could not save scan:', e.message);
   }
+}
+
+// ---------------------------------------------------------------------------
+// What changed: compare the loaded scan with the scan before it
+// ---------------------------------------------------------------------------
+let previousScan = null; // { rootKey, scan } — loaded lazily
+
+async function loadPreviousScan() {
+  if (!lastScan || !scanCache) return null;
+  const rootKey = path.resolve(lastScan.root.path).toLowerCase();
+  if (previousScan && previousScan.rootKey === rootKey) return previousScan.scan;
+  const scan = await scanCache.load(lastScan.root.path, { previous: true });
+  previousScan = scan ? { rootKey, scan } : null;
+  return scan;
 }
 
 /** Debounced re-save after the tree is edited (trash / move / organise). */

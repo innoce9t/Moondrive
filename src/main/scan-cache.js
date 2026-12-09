@@ -82,8 +82,17 @@ class ScanCache {
     return path.join(this.dir, `scan-${key}.json.gz`);
   }
 
-  /** Serialize + gzip a scan result to disk. Returns the file path. */
-  async save(result, meta = {}) {
+  /** The scan before the current one (kept so "What changed" can compare). */
+  prevFileFor(rootPath) {
+    return this.fileFor(rootPath).replace(/\.json\.gz$/, '.prev.json.gz');
+  }
+
+  /**
+   * Serialize + gzip a scan result to disk. Returns the file path.
+   * `rotate`: this is a new scan (not a re-save after an edit), so the
+   * previous saved scan is kept as the comparison baseline.
+   */
+  async save(result, meta = {}, { rotate = false } = {}) {
     const root = result.root;
     const payload = JSON.stringify({
       format: FORMAT,
@@ -98,13 +107,16 @@ class ScanCache {
     const file = this.fileFor(root.path);
     const tmp = `${file}.tmp`;
     await fsp.writeFile(tmp, buf);
+    if (rotate) {
+      await fsp.rename(file, this.prevFileFor(root.path)).catch(() => {}); // no earlier scan yet
+    }
     await fsp.rename(tmp, file);
     return { file, bytes: buf.length };
   }
 
   /** Load a saved scan; returns { root, stats, cancelled:false, savedAt } or null. */
-  async load(rootPath) {
-    const file = this.fileFor(rootPath);
+  async load(rootPath, { previous = false } = {}) {
+    const file = previous ? this.prevFileFor(rootPath) : this.fileFor(rootPath);
     let buf;
     try {
       buf = await fsp.readFile(file);
@@ -122,10 +134,12 @@ class ScanCache {
   }
 
   async remove(rootPath) {
-    try {
-      await fsp.unlink(this.fileFor(rootPath));
-    } catch (e) {
-      /* already gone */
+    for (const f of [this.fileFor(rootPath), this.prevFileFor(rootPath)]) {
+      try {
+        await fsp.unlink(f);
+      } catch (e) {
+        /* already gone */
+      }
     }
   }
 }

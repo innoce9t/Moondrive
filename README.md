@@ -32,6 +32,9 @@ removal goes to your system Trash, never a hard delete).
 - **↻ Scan history** — every scan is recorded, so you can watch a folder's size
   trend over time. Each entry shows a sparkline, the size delta since the last
   scan of that path, and a one-click rescan.
+- **Δ What changed** — compares the current scan with the previous scan of the
+  same folder: net change, new / removed / grown / shrunk items, and a
+  folder-by-folder drill-down to find where the space went.
 - **🔍 Deep, fast, correct scanner** — engineered for large drives:
   - **Native fast scan on Windows** — a tiny `FindFirstFileEx` enumerator
     (compiled once, cached) reads sizes and timestamps straight from directory
@@ -121,6 +124,9 @@ removal goes to your system Trash, never a hard delete).
   a confirmation step and multi-select trashing from the lists.
 - **🎨 Modern UI** — black/blue glassy dashboard, glowing nodes, fluid
   transitions, toasts, and a keyboard-friendly modal system.
+
+See [ROADMAP.md](ROADMAP.md) for planned features (storage alerts, drive health,
+similar photos, folder rules and more).
 
 ## Architecture
 

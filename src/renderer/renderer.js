@@ -2399,6 +2399,7 @@ function switchView(view) {
   }
   if (view === 'backups') renderBackups();
   if (view === 'organize') renderOrganizePage();
+  if (view === 'changes') renderChanges();
   if (view === 'settings') renderMcpCard();
   if (view === 'treemap' && treemap) {
     // The canvas has no size while hidden — measure and lay out now it's visible.
@@ -2503,6 +2504,10 @@ function bindUI() {
   initAutomation();
   initNavigator();
   initPolish();
+  initChanges();
+  $('#changes-rescan').addEventListener('click', () => {
+    if (state.scan && !state.scanning) startScan(state.scan.root.path);
+  });
 
   // chat
   $('#chat-form').addEventListener('submit', (e) => {

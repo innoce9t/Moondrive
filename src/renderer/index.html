@@ -34,6 +34,9 @@
         <button class="nav-item" data-view="history">
           <span class="nav-ico">↻</span><span class="nav-label">Scan history</span><kbd>4</kbd>
         </button>
+        <button class="nav-item" data-view="changes">
+          <span class="nav-ico">Δ</span><span class="nav-label">What changed</span>
+        </button>
 
         <div class="nav-group">Clean up</div>
         <button class="nav-item" data-view="duplicates">
@@ -308,6 +311,18 @@
 <div class="target-line" data-target-line></div>
         <div id="junk-summary" class="dupes-summary" data-empty-icon="⌫" data-cta="#find-junk" data-cta-label="Scan for junk"></div>
         <div class="table-wrap"><div id="junk-list"></div></div>
+      </section>
+
+      <!-- View: What changed -->
+      <section class="view view-list" data-view="changes">
+        <div class="list-head">
+          <h2>What changed</h2>
+          <div class="list-tools">
+            <button class="ghost-btn" id="changes-rescan" title="Scan again and compare with this scan">↻ Rescan &amp; compare</button>
+          </div>
+        </div>
+        <div class="target-line" data-target-line></div>
+        <div class="changes-body" id="changes-body"></div>
       </section>
 
       <!-- View: Organize -->
@@ -668,6 +683,7 @@
   <script src="automation.js"></script>
   <script src="navigator.js"></script>
   <script src="ui-polish.js"></script>
+  <script src="changes-ui.js"></script>
   <script src="organize-ui.js"></script>
 </body>
 </html>
