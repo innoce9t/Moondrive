@@ -43,6 +43,13 @@ removal goes to your system Trash, never a hard delete).
     drives where per-file latency dominates.
   - **Optional worker-thread parallelism** — splits top-level subtrees across
     CPU cores for even more throughput on many-core machines.
+  - **Saved scans** — every finished scan is stored on disk (compact, gzipped:
+    ~5 MB for 440k files, reloads in ~0.5 s). The app reopens your last scan on
+    launch, and clicking a folder opens its saved scan instead of rescanning;
+    a banner shows how old it is with a one-click **Rescan**.
+  - **Background scanning** — scans never block the UI. A status card in the
+    sidebar shows live progress on every page, so you can keep using the rest
+    of the app (or cancel) while a drive is indexed.
   - **Progressive rendering** — the graph and treemap fill in *live* as
     subtrees complete, instead of waiting for the whole scan.
   - **Lazy tree over IPC** — the full tree stays in the main process; the UI
@@ -108,6 +115,7 @@ src/
 │   ├── gemini.js         Minimal Gemini REST client + privacy-safe summariser
 │   ├── chatgpt.js        "Sign in with ChatGPT" (OAuth PKCE) + streaming Responses client
 │   ├── win-fast-scan.js  Windows native fast scanner (drop-in for ScanSession)
+│   ├── scan-cache.js     Saved scans: compact gzipped tree snapshots on disk
 │   ├── win-fast-scan.ps1 FindFirstFileEx enumerator, compiled once to a cached DLL
 │   ├── system-tools.js   winget upgrades + Windows startup/uninstall management
 │   ├── parallel-scan.js  Worker-pool scanner (splits subtrees across threads)

@@ -40,7 +40,11 @@ function stripAnsi(s) {
 function cleanConsole(text) {
   return text
     .split('\n')
-    .map((line) => stripAnsi(line.split('\r').pop())) // final redraw of each line, no escapes
+    // Drop the CR of a CRLF line ending *first*; only then does a remaining
+    // '\r' mean an in-place redraw (progress spinners), whose last segment wins.
+    // (Splitting before stripping it turned every CRLF line into '' — the
+    // cause of "0 updates" when winget had many.)
+    .map((line) => stripAnsi(line.replace(/\r+$/, '').split('\r').pop()))
     .filter((line) => !/^[\s█░▒▓·\-─\\|/]*$/.test(line) || line.trim() === '')
     .join('\n');
 }

@@ -165,14 +165,19 @@ async function init() {
   bindScanProgress();
   bindScanPartial();
   bindDriveChanged();
+  md.scan.onSaved(() => refreshSavedScans()); // a finished scan was written to disk
   bindWingetProgress();
   bindAppsProgress();
   bindAiStream();
   hydrateSettings();
+  $('#app-version').textContent = `Moondrive v${state.system.version}`;
   if (motion()) {
     motion().setPreference(state.settings.motionPreference);
     motion().intro();
   }
+  // Reopen the last scan from disk instead of making the user rescan.
+  await refreshSavedScans();
+  await openSavedScan(null, { quiet: true });
 }
 
 function buildLegend() {
@@ -195,10 +200,17 @@ async function renderFolderLists() {
     const div = document.createElement('div');
     div.className = 'folder-chip';
     div.innerHTML = `
-      <span class="fc-name" title="${f}">${basename(f) || f}</span>
-      ${withScan ? '<button class="fc-scan" title="Scan this folder">◎</button>' : ''}
+      ${withScan && savedScanFor(f) ? '<span class="fc-saved" title="Saved scan available"></span>' : ''}
+      <span class="fc-name" title="${escapeHtml(f)}${withScan ? (savedScanFor(f) ? ' — click to open the saved scan' : ' — click to scan') : ''}">${escapeHtml(basename(f) || f)}</span>
+      ${withScan ? '<button class="fc-scan" title="Rescan this folder">↻</button>' : ''}
       <button class="fc-remove" title="Remove access">✕</button>`;
-    if (withScan) div.querySelector('.fc-scan').addEventListener('click', () => startScan(f));
+    if (withScan) {
+      div.querySelector('.fc-name').addEventListener('click', () => openFolder(f));
+      div.querySelector('.fc-scan').addEventListener('click', () => {
+        switchView('graph');
+        startScan(f);
+      });
+    }
     div.querySelector('.fc-remove').addEventListener('click', async () => {
       await md.sandbox.removeFolder(f);
       renderFolderLists();
@@ -232,7 +244,10 @@ async function pickFolder() {
     confirmText: 'Scan',
     danger: false,
   });
-  if (doScan) startScan(res.folder);
+  if (doScan) {
+    switchView('graph');
+    startScan(res.folder);
+  }
 }
 
 async function grantRoot() {
@@ -255,6 +270,7 @@ function startScanClock() {
     const secs = (performance.now() - scanClock.start) / 1000;
     $('#scan-elapsed').textContent = `${secs.toFixed(1)}s`;
     $('#scan-banner-elapsed').textContent = `${secs.toFixed(0)}s`;
+    $('#ss-elapsed').textContent = `${secs.toFixed(0)}s`;
     $('#scan-rate').textContent = formatNumber(Math.round(scanClock.items / Math.max(secs, 0.1)));
   };
   tick();
@@ -272,7 +288,9 @@ function bindScanProgress() {
     $('#scan-files').textContent = formatNumber(p.files);
     $('#scan-dirs').textContent = formatNumber(p.dirs);
     $('#scan-size').textContent = formatBytes(p.totalSize);
-    // keep the compact live banner in sync too
+    // keep the compact live banner + sidebar status card in sync too
+    $('#ss-files').textContent = formatNumber(p.files);
+    $('#ss-size').textContent = formatBytes(p.totalSize);
     $('#scan-banner-files').textContent = formatNumber(p.files);
     $('#scan-banner-size').textContent = formatBytes(p.totalSize);
     if (p.reused) $('#scan-banner-reused').textContent = ` · ${formatNumber(p.reused)} folders reused`;
@@ -286,9 +304,6 @@ function bindScanPartial() {
     if (!state.scanning || !state.scan || state.scan.root.path !== rootPath) return;
     state.scan.root.children.push(child);
     state.scan.root.size += child.size;
-    // Reveal the live-filling graph: swap the blocking overlay for a slim banner.
-    $('#scan-overlay').hidden = true;
-    $('#scan-banner').hidden = false;
     scheduleLiveRefresh();
   });
 }
@@ -314,9 +329,18 @@ function scheduleLiveRefresh() {
   }, 220);
 }
 
+/**
+ * Scans run in the background: the sidebar status card shows progress on every
+ * page, so the user can keep using the rest of the app. The graph fills in live
+ * as top-level folders finish.
+ */
+let scanToken = 0;
 async function startScan(folderPath) {
-  switchView('graph');
+  if (state.scanning) md.scan.cancel(); // the newer scan replaces the running one
+  const token = ++scanToken;
   $('#empty-state').classList.add('hidden');
+  $('#saved-banner').hidden = true;
+  $('#drive-changed').hidden = true;
 
   // Live root the graph renders into while the scan streams subtrees in.
   const liveRoot = {
@@ -335,52 +359,134 @@ async function startScan(folderPath) {
   state.scanning = true;
   renderBreadcrumbs();
   graph.setFolder(liveRoot);
-
-  const overlay = $('#scan-overlay');
-  overlay.hidden = false;
-  $('#scan-banner').hidden = true;
-  $('#scan-title').textContent = 'Scanning…';
-  $('#scan-path').textContent = folderPath;
-  $('#scan-files').textContent = '0';
-  $('#scan-dirs').textContent = '0';
-  $('#scan-size').textContent = '0 B';
-  $('#scan-banner-reused').textContent = '';
-  $('#rescan-btn').disabled = true;
+  setScanningUI(true, folderPath);
   startScanClock();
 
   const result = await md.scan.start(folderPath);
+  if (token !== scanToken) return; // superseded by a newer scan
   const elapsed = stopScanClock();
   state.scanning = false;
-  overlay.hidden = true;
-  $('#scan-banner').hidden = true;
+  setScanningUI(false);
 
   if (!result.ok) {
     toast(result.error || 'Scan failed', 'error', 5000);
     state.scan = null;
+    state.navStack = [];
+    renderBreadcrumbs();
     $('#rescan-btn').disabled = true;
+    $('#organize-btn').disabled = true;
     $('#empty-state').classList.remove('hidden');
     return;
   }
 
-  // Authoritative final result (sorted, complete).
-  result.root.children = result.children;
-  state.scan = { root: result.root, stats: result.stats };
-  state.navStack = [result.root];
-  $('#rescan-btn').disabled = false;
-  $('#organize-btn').disabled = false;
-
-  updateTopStats();
-  renderCurrentFolder();
-  renderLargest();
+  applyScanResult(result);
   if (motion() && !result.cancelled) motion().scanDone();
 
   const skipped = result.stats.errors ? ` · ${formatNumber(result.stats.errors)} skipped` : '';
   const reused = result.stats.reused ? ` · ${formatNumber(result.stats.reused)} folders reused` : '';
   toast(
-    `${result.cancelled ? 'Scan cancelled — showing partial results: ' : 'Scanned '}${formatNumber(result.stats.files)} files · ${formatBytes(result.stats.totalSize)} in ${elapsed.toFixed(1)}s${skipped}${reused}`,
+    `${result.cancelled ? 'Scan cancelled — showing partial results: ' : `Scanned ${basename(folderPath) || folderPath}: `}${formatNumber(result.stats.files)} files · ${formatBytes(result.stats.totalSize)} in ${elapsed.toFixed(1)}s${skipped}${reused}`,
     'success',
     4200
   );
+}
+
+/** Load a finished (or saved) scan result into the UI. */
+function applyScanResult(result) {
+  result.root.children = result.children;
+  state.scan = { root: result.root, stats: result.stats, savedAt: result.savedAt || null };
+  state.navStack = [result.root];
+  state.duplicates = null;
+  state.junk = null;
+  $('#empty-state').classList.add('hidden');
+  $('#rescan-btn').disabled = false;
+  $('#organize-btn').disabled = false;
+  updateTopStats();
+  renderCurrentFolder();
+  renderLargest();
+  if ($('.view.active') && $('.view.active').dataset.view === 'treemap') switchView('treemap');
+}
+
+/** Toggle every bit of UI that depends on whether a scan is running. */
+function setScanningUI(on, folderPath) {
+  $('#scan-overlay').hidden = true; // never block: progress lives in the sidebar card
+  $('#scan-banner').hidden = !on;
+  const card = $('#scan-status');
+  card.hidden = !on;
+  if (on) {
+    $('#ss-name').textContent = basename(folderPath) || folderPath;
+    card.title = `Scanning ${folderPath} — click to watch the graph fill in`;
+    $('#ss-files').textContent = '0';
+    $('#ss-size').textContent = '0 B';
+    $('#scan-banner-files').textContent = '0';
+    $('#scan-banner-size').textContent = '0 B';
+    $('#scan-banner-reused').textContent = '';
+    if (motion()) motion().pop(card, { from: 'top' });
+  }
+  // Results-dependent actions wait for the scan to finish.
+  ['#rescan-btn', '#organize-btn', '#find-dupes', '#find-junk'].forEach((id) => {
+    const el = $(id);
+    if (el) el.disabled = on || (!state.scan && id !== '#find-dupes' && id !== '#find-junk');
+  });
+  if (!on) renderLargest();
+  else {
+    $('#largest-table').querySelector('tbody').innerHTML =
+      '<tr><td class="empty-list">Scanning… the largest files appear here when the scan finishes.</td></tr>';
+    $('#dupes-summary').textContent = 'A scan is running — duplicates can be checked once it finishes.';
+    $('#junk-summary').textContent = 'A scan is running — junk can be checked once it finishes.';
+  }
+}
+
+// ---- Saved scans -----------------------------------------------------------
+async function refreshSavedScans() {
+  const list = await md.scan.savedList();
+  state.savedScans = new Map(list.map((e) => [normPath(e.path), e]));
+  renderFolderLists();
+  if ($('.view.active') && $('.view.active').dataset.view === 'history') renderHistory();
+}
+
+function normPath(p) {
+  return String(p || '').replace(/[\\/]+$/, '').replace(/\//g, '\\').toLowerCase();
+}
+
+function savedScanFor(p) {
+  return state.savedScans ? state.savedScans.get(normPath(p)) : null;
+}
+
+function timeAgo(ms) {
+  const s = Math.round((Date.now() - ms) / 1000);
+  if (s < 60) return 'just now';
+  const m = Math.round(s / 60);
+  if (m < 60) return `${m} min ago`;
+  const h = Math.round(m / 60);
+  if (h < 24) return `${h} h ago`;
+  const d = Math.round(h / 24);
+  return d === 1 ? 'yesterday' : `${d} days ago`;
+}
+
+/** Show a saved scan's results. Returns true if one was loaded. */
+async function openSavedScan(folderPath, { quiet = false } = {}) {
+  const res = folderPath ? await md.scan.openSaved(folderPath) : await md.scan.restore();
+  if (!res.ok) {
+    if (!quiet && res.error) toast(res.error, 'info');
+    return false;
+  }
+  applyScanResult(res);
+  $('#saved-banner-text').textContent = `Showing saved scan of ${basename(res.root.path) || res.root.path} · ${timeAgo(res.savedAt)}`;
+  $('#saved-banner').hidden = false;
+  if (motion()) motion().pop($('#saved-banner'), { from: 'top' });
+  return true;
+}
+
+/** Folder click: open its saved scan if there is one, otherwise scan it. */
+async function openFolder(folderPath) {
+  if (state.scanning) {
+    toast('A scan is running — cancel it first or wait for it to finish', 'info');
+    return;
+  }
+  switchView('graph');
+  if (savedScanFor(folderPath) && (await openSavedScan(folderPath, { quiet: true }))) return;
+  startScan(folderPath);
 }
 
 function updateTopStats() {
@@ -1472,8 +1578,17 @@ function renderHistory() {
         <div class="history-delta ${deltaClass}">${deltaText}</div>
       </div>
       <div class="history-actions">
+        ${savedScanFor(entry.path) ? '<button class="ghost-btn hist-open" title="Open the saved results without rescanning">Open</button>' : ''}
         <button class="ghost-btn hist-rescan">Rescan</button>
       </div>`;
+    const openBtn = card.querySelector('.hist-open');
+    if (openBtn) {
+      openBtn.addEventListener('click', async () => {
+        if (state.scanning) return toast('A scan is running — wait for it to finish', 'info');
+        switchView('graph');
+        await openSavedScan(entry.path);
+      });
+    }
     card.querySelector('.hist-rescan').addEventListener('click', () => {
       switchView('graph');
       startScan(entry.path);
@@ -1920,6 +2035,18 @@ function bindUI() {
   });
 
   $('#scan-cancel').addEventListener('click', () => md.scan.cancel());
+  $('#scan-status').addEventListener('click', (e) => {
+    if (e.target.closest('#ss-cancel')) {
+      md.scan.cancel();
+      return;
+    }
+    switchView('graph');
+  });
+  $('#saved-banner-rescan').addEventListener('click', () => {
+    $('#saved-banner').hidden = true;
+    if (state.scan) startScan(state.scan.root.path);
+  });
+  $('#saved-banner-dismiss').addEventListener('click', () => ($('#saved-banner').hidden = true));
   $('#scan-banner-cancel').addEventListener('click', () => md.scan.cancel());
   $('#drive-changed-rescan').addEventListener('click', () => {
     $('#drive-changed').hidden = true;

@@ -25,6 +25,9 @@ const api = {
   scan: {
     start: (folderPath) => ipcRenderer.invoke('scan:start', folderPath),
     cancel: () => ipcRenderer.invoke('scan:cancel'),
+    restore: () => ipcRenderer.invoke('scan:restore'),
+    openSaved: (folderPath) => ipcRenderer.invoke('scan:openSaved', folderPath),
+    savedList: () => ipcRenderer.invoke('scan:savedList'),
     duplicates: () => ipcRenderer.invoke('scan:duplicates'),
     junk: () => ipcRenderer.invoke('scan:junk'),
     getChildren: (folderPath) => ipcRenderer.invoke('scan:getChildren', folderPath),
@@ -37,6 +40,11 @@ const api = {
       const listener = (_e, data) => cb(data);
       ipcRenderer.on('scan:partial', listener);
       return () => ipcRenderer.removeListener('scan:partial', listener);
+    },
+    onSaved: (cb) => {
+      const listener = (_e, data) => cb(data);
+      ipcRenderer.on('scan:saved', listener);
+      return () => ipcRenderer.removeListener('scan:saved', listener);
     },
     onDriveChanged: (cb) => {
       const listener = (_e, data) => cb(data);

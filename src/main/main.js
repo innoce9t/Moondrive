@@ -9,6 +9,7 @@ const fsp = fs.promises;
 const { ScanSession, findDuplicates, findJunk } = require('./scanner');
 const { ParallelScanSession } = require('./parallel-scan');
 const { WinFastScanSession } = require('./win-fast-scan');
+const { ScanCache } = require('./scan-cache');
 const gemini = require('./gemini');
 const chatgpt = require('./chatgpt');
 const { Store } = require('./store');
@@ -18,6 +19,9 @@ const isDev = process.argv.includes('--dev');
 
 let mainWindow = null;
 let store = null;
+/** On-disk saved scans, so reopening the app doesn't require a rescan. */
+let scanCache = null;
+let cacheSaveTimer = null;
 
 /** Currently running scan session, so we can cancel it. */
 let activeScan = null;
@@ -69,6 +73,7 @@ if (process.platform === 'win32') app.setAppUserModelId('com.moondrive.app');
 
 app.whenReady().then(() => {
   store = new Store(path.join(app.getPath('userData'), 'moondrive-settings.json'));
+  scanCache = new ScanCache(path.join(app.getPath('userData'), 'scan-cache'));
   registerIpc();
   createWindow();
 
@@ -223,8 +228,18 @@ function registerIpc() {
         activeScan = session;
         result = await session.run();
       }
-      lastScan = result;
+      // A newer scan may have started (and cancelled this one) meanwhile: in that
+      // case this result is stale and must not replace the newer state.
+      if (activeScan !== session) return { ok: false, superseded: true, error: 'Scan was replaced by a newer scan.' };
       activeScan = null;
+      if (result.cancelled) {
+        // Keep the partial result viewable, but don't save it or log it as history.
+        lastScan = result;
+        return { ok: true, ...serializeScan(result) };
+      }
+      lastScan = result;
+      lastScan.savedAt = Date.now();
+      saveCurrentScan(); // in the background; the UI gets its result right away
       store.addScanHistory({
         path: folderPath,
         timestamp: Date.now(),
@@ -236,10 +251,27 @@ function registerIpc() {
       if (!result.cancelled) startDriveWatch(folderPath);
       return { ok: true, ...serializeScan(result) };
     } catch (err) {
-      activeScan = null;
+      if (activeScan === session) activeScan = null;
       return { ok: false, error: err.message };
     }
   });
+
+  // --- Saved scans --------------------------------------------------------
+  // Restore the most recently viewed scan on launch (no rescan needed).
+  ipcMain.handle('scan:restore', async () => {
+    const last = store.get('lastOpenedScan');
+    if (!last || !store.isPathAllowed(last)) return { ok: false };
+    return openSaved(last);
+  });
+
+  // Open a folder's saved scan, if it has one.
+  ipcMain.handle('scan:openSaved', async (_e, folderPath) => {
+    if (!store.isPathAllowed(folderPath)) return { ok: false, error: 'That folder is outside the sandbox.' };
+    if (activeScan) return { ok: false, error: 'A scan is running — wait for it to finish or cancel it.' };
+    return openSaved(folderPath);
+  });
+
+  ipcMain.handle('scan:savedList', () => Object.values(store.get('savedScans') || {}));
 
   ipcMain.handle('scan:cancel', () => {
     if (activeScan) activeScan.cancel();
@@ -315,7 +347,10 @@ function registerIpc() {
       try {
         await fsp.mkdir(path.dirname(mv.to), { recursive: true });
         await fsp.rename(mv.from, mv.to);
-        if (lastScan) removeFromMainTree(lastScan.root, mv.from);
+        if (lastScan) {
+          removeFromMainTree(lastScan.root, mv.from);
+          scheduleCacheSave();
+        }
         results.push({ from: mv.from, to: mv.to, ok: true });
         done.push({ from: mv.from, to: mv.to });
       } catch (e) {
@@ -366,7 +401,10 @@ function registerIpc() {
       throw new Error('Refused: path is outside the sandbox.');
     }
     await shell.trashItem(targetPath);
-    if (lastScan) removeFromMainTree(lastScan.root, targetPath);
+    if (lastScan) {
+      removeFromMainTree(lastScan.root, targetPath);
+      scheduleCacheSave();
+    }
     return { ok: true };
   });
 
@@ -379,7 +417,10 @@ function registerIpc() {
       }
       try {
         await shell.trashItem(p);
-        if (lastScan) removeFromMainTree(lastScan.root, p);
+        if (lastScan) {
+          removeFromMainTree(lastScan.root, p);
+          scheduleCacheSave();
+        }
         results.push({ path: p, ok: true });
       } catch (e) {
         results.push({ path: p, ok: false, error: e.message });
@@ -415,6 +456,7 @@ function registerIpc() {
       // left the current subtree, so drop it (reappears on next scan).
       if (path.dirname(from) === path.dirname(to)) renameInMainTree(lastScan.root, from, to);
       else removeFromMainTree(lastScan.root, from);
+      scheduleCacheSave();
     }
     return { ok: true };
   });
@@ -483,6 +525,8 @@ function registerIpc() {
 
   // --- System info --------------------------------------------------------
   ipcMain.handle('system:info', () => ({
+    // Read from package.json so it's right however the app is launched.
+    version: require('../../package.json').version || app.getVersion(),
     platform: process.platform,
     home: os.homedir(),
     hostname: os.hostname(),
@@ -540,6 +584,60 @@ function registerIpc() {
     if (result.canceled || !result.filePaths.length) return { canceled: true };
     return { canceled: false, dir: result.filePaths[0] };
   });
+}
+
+// ---------------------------------------------------------------------------
+// Saved scans
+// ---------------------------------------------------------------------------
+
+const MAX_SAVED_SCANS = 10;
+
+/** Write the current scan to disk and index it. Runs in the background. */
+async function saveCurrentScan() {
+  const scan = lastScan;
+  if (!scan || scan.cancelled || !scanCache) return;
+  try {
+    scan.stats.totalSize = scan.root.size; // keep totals in step with trash/move edits
+    const { bytes } = await scanCache.save(scan);
+    if (scan !== lastScan) return; // superseded while writing
+    const key = path.resolve(scan.root.path);
+    const saved = { ...(store.get('savedScans') || {}) };
+    saved[key] = {
+      path: scan.root.path,
+      savedAt: scan.savedAt || Date.now(),
+      files: scan.stats.files,
+      totalSize: scan.stats.totalSize,
+      bytes,
+    };
+    // Keep the most recent N; delete the files of evicted entries.
+    const entries = Object.entries(saved).sort((a, b) => b[1].savedAt - a[1].savedAt);
+    for (const [k, v] of entries.slice(MAX_SAVED_SCANS)) {
+      delete saved[k];
+      scanCache.remove(v.path);
+    }
+    store.set('savedScans', saved);
+    store.set('lastOpenedScan', scan.root.path);
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('scan:saved', saved[key]);
+  } catch (e) {
+    console.warn('[moondrive] could not save scan:', e.message);
+  }
+}
+
+/** Debounced re-save after the tree is edited (trash / move / organise). */
+function scheduleCacheSave() {
+  clearTimeout(cacheSaveTimer);
+  cacheSaveTimer = setTimeout(saveCurrentScan, 2000);
+}
+
+async function openSaved(folderPath) {
+  const loaded = scanCache ? await scanCache.load(folderPath) : null;
+  if (!loaded) return { ok: false, error: 'No saved scan for this folder yet.' };
+  if (activeScan) return { ok: false, error: 'A scan is running.' };
+  lastScan = loaded;
+  store.set('lastOpenedScan', loaded.root.path);
+  stopDriveWatch();
+  startDriveWatch(loaded.root.path);
+  return { ok: true, saved: true, savedAt: loaded.savedAt, ...serializeScan(loaded) };
 }
 
 // ---------------------------------------------------------------------------

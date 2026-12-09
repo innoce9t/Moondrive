@@ -61,6 +61,17 @@
         </button>
       </nav>
 
+      <!-- Background scan status: visible from every page while a scan runs. -->
+      <button class="scan-status" id="scan-status" hidden title="Show the live graph">
+        <div class="ss-head">
+          <span class="ss-spinner"></span>
+          <span class="ss-title">Scanning <b id="ss-name"></b></span>
+          <span class="ss-cancel" id="ss-cancel" role="button" title="Cancel scan (Esc)">✕</span>
+        </div>
+        <div class="ss-bar"><span class="ss-bar-fill"></span></div>
+        <div class="ss-meta"><span id="ss-files">0</span> files · <span id="ss-size">0 B</span> · <span id="ss-elapsed">0s</span></div>
+      </button>
+
       <div class="sidebar-section">
         <div class="section-title">
           <span>Sandbox folders</span>
@@ -73,6 +84,7 @@
       <div class="sidebar-footer">
         <div class="section-title"><span>Legend</span></div>
         <div class="legend" id="legend"></div>
+        <div class="app-version" id="app-version"></div>
       </div>
     </aside>
 
@@ -135,6 +147,14 @@
               Scanning… <b id="scan-banner-files">0</b> files · <b id="scan-banner-size">0 B</b> · <span id="scan-banner-elapsed">0s</span><span id="scan-banner-reused"></span>
             </span>
             <button class="ghost-btn" id="scan-banner-cancel">Cancel</button>
+          </div>
+
+          <!-- Saved-scan notice: results restored from disk, no rescan needed -->
+          <div class="saved-banner" id="saved-banner" hidden>
+            <span class="saved-dot"></span>
+            <span id="saved-banner-text">Showing saved scan</span>
+            <button class="mini-primary" id="saved-banner-rescan">Rescan</button>
+            <button class="drive-changed-x" id="saved-banner-dismiss" title="Dismiss">✕</button>
           </div>
 
           <!-- Drive-changed nudge -->

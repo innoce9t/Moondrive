@@ -1,6 +1,6 @@
 {
   "name": "moondrive",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Moondrive — a sandboxed drive organizer that scans your disks, visualises files as a navigable node graph, and uses AI (Gemini or your ChatGPT subscription) to help you clean up and organise your data.",
   "main": "src/main/main.js",
   "author": "Moondrive",

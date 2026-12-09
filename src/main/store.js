@@ -30,6 +30,8 @@ class Store {
       useWorkers: false,
       watchDrive: false,
       graphSpacing: 1, // node-graph orbit distance multiplier
+      savedScans: {}, // resolvedPath -> { path, savedAt, files, totalSize, bytes } (scan cache index)
+      lastOpenedScan: null, // folder whose saved scan is restored on launch
       scanHistory: [], // [{ path, timestamp, files, dirs, totalSize, byCategory }]
     };
     this._load();
