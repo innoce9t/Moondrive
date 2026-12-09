@@ -65,6 +65,9 @@
         <button class="nav-item" data-view="backups">
           <span class="nav-ico">⛁</span><span class="nav-label">Backups</span>
         </button>
+        <button class="nav-item" data-view="activity">
+          <span class="nav-ico">☰</span><span class="nav-label">Activity log</span>
+        </button>
         <button class="nav-item" data-view="settings">
           <span class="nav-ico">⚙</span><span class="nav-label">Settings</span><kbd>,</kbd>
         </button>
@@ -311,6 +314,23 @@
 <div class="target-line" data-target-line></div>
         <div id="junk-summary" class="dupes-summary" data-empty-icon="⌫" data-cta="#find-junk" data-cta-label="Scan for junk"></div>
         <div class="table-wrap"><div id="junk-list"></div></div>
+      </section>
+
+      <!-- View: Activity log -->
+      <section class="view view-list" data-view="activity">
+        <div class="list-head">
+          <h2>Activity log</h2>
+          <div class="list-tools">
+            <button class="ghost-btn" id="activity-open-file" title="Show the log file (one JSON entry per line)">Open log file</button>
+            <button class="ghost-btn" id="activity-clear">Clear</button>
+          </div>
+        </div>
+        <div class="act-filters">
+          <div class="segmented act-kinds" id="activity-kinds"></div>
+          <label class="act-failed"><input type="checkbox" id="activity-failed"> Failures only</label>
+          <input type="search" class="act-search" id="activity-search" placeholder="Search the log…">
+        </div>
+        <div class="activity-body" id="activity-body"></div>
       </section>
 
       <!-- View: What changed -->
@@ -687,6 +707,7 @@
   <script src="navigator.js"></script>
   <script src="ui-polish.js"></script>
   <script src="changes-ui.js"></script>
+  <script src="activity-ui.js"></script>
   <script src="organize-ui.js"></script>
 </body>
 </html>

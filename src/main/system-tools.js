@@ -280,9 +280,15 @@ function wingetPhase(line) {
 function explainWingetFailure(code, lines = []) {
   const text = lines.join('\n').toLowerCase();
   const hex = typeof code === 'number' && code > 0xffff ? '0x' + (code >>> 0).toString(16).toUpperCase() : null;
-  const installerCode = (text.match(/installer failed with exit code:?\s*(-?\d+)/) || [])[1];
+  const installerCode = (text.match(/(?:installer|uninstall) failed with exit code:?\s*(-?\d+)/) || [])[1];
+  const uninstallStep = /uninstall failed with exit code/.test(text);
   const has = (...needles) => needles.some((n) => text.includes(n));
-  const out = (reason, hint) => ({ reason, hint, hex });
+  const out = (reason, hint, admin = false) => ({ reason, hint, hex, admin });
+  // winget removes the old version before installing the new one; for apps
+  // installed for all users that step needs administrator rights.
+  if (uninstallStep && ['1603', '1730', '5'].includes(installerCode)) {
+    return out('Couldn’t remove the old version', 'Removing the old version needs administrator rights. Use “Retry as admin”.', true);
+  }
 
   if (has('version number cannot be determined')) return out('Installed version unknown', 'winget can’t read the installed version — update it from the app itself.');
   if (has('does not apply to your system', 'does not apply to your system or requirements')) return out('Can’t update this install', 'It was installed outside winget (different installer type, scope or architecture). Update it from the app itself, or uninstall and reinstall it with winget.');
@@ -294,17 +300,17 @@ function explainWingetFailure(code, lines = []) {
   // The installer's own exit code is more specific than anything else below.
   const MSI = {
     1602: ['Cancelled', ''],
-    1603: ['Installer error (1603)', 'Often needs admin rights or a closed app; check the log below.'],
+    1603: ['Installer error (1603)', 'Often needs admin rights (try “Retry as admin”) or a closed app.', true],
     1618: ['Another install is running', 'Wait for it to finish and try again.'],
     1638: ['Another version is installed', 'Uninstall the current version first.'],
-    1730: ['Needs administrator rights', 'Approve the Windows prompt, or run Moondrive as administrator.'],
+    1730: ['Needs administrator rights', 'Use “Retry as admin”.', true],
     3010: ['Restart needed', 'Restart Windows to finish.'],
   };
   if (installerCode && MSI[Number(installerCode)]) return out(...MSI[Number(installerCode)]);
 
   if (has('currently running', 'close the application', 'files in use', 'is in use by')) return out('App is open', 'Close the app and try again.');
   if (has('restart required', 'reboot required', 'requires a restart', 'requires a reboot')) return out('Restart needed', 'Restart Windows, then try again.');
-  if (has('access is denied', 'requires elevation', 'must be an administrator')) return out('Needs administrator rights', 'Approve the Windows prompt, or run Moondrive as administrator.');
+  if (has('access is denied', 'requires elevation', 'must be an administrator')) return out('Needs administrator rights', 'Use “Retry as admin”.', true);
   if (has('no package found', 'no installed package found')) return out('Package not found', 'It may have been removed or renamed; refresh the list.');
   if (has('agreements were not agreed', 'agreements were not accepted')) return out('Agreement not accepted', 'Upgrade it once from a terminal with winget to accept its terms.');
   if (has('download failed', 'failed to download', 'unable to download', 'network error', 'no internet', 'timed out', 'could not resolve')) return out('Download failed', 'Check your connection and try again.');
@@ -433,7 +439,7 @@ async function wingetUpgrade(ids, onLine, onStatus = () => {}) {
         child.on('error', (e) => resolve({ id, ok: false, error: e.message }));
         child.on('close', (code) => {
           if (buf.trim()) logTail.push(stripAnsi(buf.split('\r').pop()));
-          resolve({ id, ok: code === 0, code, explain: code === 0 ? null : explainWingetFailure(code, logTail) });
+          resolve({ id, ok: code === 0, code, lines: logTail.slice(), explain: code === 0 ? null : explainWingetFailure(code, logTail) });
         });
       });
       job.child = null;
@@ -445,12 +451,42 @@ async function wingetUpgrade(ids, onLine, onStatus = () => {}) {
         result.status = result.ok ? 'done' : 'failed';
       }
       results.push(result);
-      onStatus({ id, status: result.status, code: result.code, explain: result.explain, index: i, total: ids.length });
+      onStatus({ id, status: result.status, code: result.code, explain: result.explain, lines: result.lines, index: i, total: ids.length });
     }
   } finally {
     upgradeJob = null;
   }
   return { supported: true, results, stopped: job.stopAll };
+}
+
+/**
+ * Upgrade one package with administrator rights: Windows shows its UAC
+ * prompt. The elevated process can't stream to us, so winget's output goes
+ * to a temp file that we read back afterwards.
+ */
+async function wingetUpgradeElevated(id, onLine) {
+  const safeId = String(id).replace(/[^\w.+-]/g, '');
+  if (!safeId) return { ok: false, error: 'Invalid package id.' };
+  const logFile = path.join(os.tmpdir(), `moondrive-winget-${process.pid}-${Date.now()}.log`);
+  onLine && onLine(id, 'Asking Windows for administrator permission…');
+  const code = await runElevated(
+    `winget upgrade --id ${safeId} --exact --silent --accept-package-agreements --accept-source-agreements --disable-interactivity --include-unknown --include-pinned > "${logFile}" 2>&1`
+  );
+  let lines = [];
+  try {
+    lines = fs
+      .readFileSync(logFile, 'utf8')
+      .split(/\r?\n/)
+      .map((l) => stripAnsi(l.split('\r').pop()))
+      .filter((l) => l.trim() && !/^[\s█▒\-\\|/]*$/.test(l) && !/^\s*[█▒]/.test(l));
+    fs.unlink(logFile, () => {});
+  } catch (e) {
+    /* no output (declined before winget ran) */
+  }
+  lines.forEach((l) => onLine && onLine(id, l));
+  if (code === 1223) return { ok: false, declined: true, code, lines };
+  const ok = code === 0;
+  return { ok, code, lines, explain: ok ? null : explainWingetFailure(code, lines) };
 }
 
 /** Skip a queued upgrade, or stop it if it is the one running. */
@@ -728,6 +764,7 @@ async function uninstallApp(app, onLine) {
   });
 }
 
+
 module.exports = {
   IS_WIN,
   wingetAvailable,
@@ -736,6 +773,7 @@ module.exports = {
   wingetCancel,
   wingetCancelAll,
   wingetCancelList,
+  wingetUpgradeElevated,
   runTree, // exported for testing
   wingetOthers,
   killAllWinget,

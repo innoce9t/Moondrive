@@ -1381,3 +1381,33 @@ body:has(.modal-backdrop:not([hidden])) .ai-pill { display: none; }
 .updates-wait b { color: var(--text); }
 .updates-wait ul { margin: 4px 0 4px 18px; }
 .updates-wait code { color: #ffcf8a; font-size: 12px; }
+
+/* ---------- Activity log ---------- */
+.act-filters { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.act-kinds { display: flex; gap: 2px; padding: 3px; }
+.act-kinds button { flex: none; padding: 6px 11px; font-size: 12px; }
+.act-failed { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-dim); cursor: pointer; }
+.act-search { margin-left: auto; width: 240px; padding: 7px 12px; border-radius: 9px; border: 1px solid var(--stroke); background: rgba(9,14,30,0.6); color: var(--text); font: inherit; font-size: 12.5px; }
+.activity-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 3px; padding-right: 4px; }
+.activity-body::after { content: ''; display: block; height: 72px; flex: none; }
+.act-day { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--text-faint); padding: 12px 4px 6px; }
+.act-row { display: flex; align-items: center; gap: 12px; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--stroke); background: var(--panel); }
+.act-row.expandable { cursor: pointer; }
+.act-row.expandable:hover { border-color: var(--stroke-strong); }
+.act-row.failed { box-shadow: inset 3px 0 0 #ff5a6e; }
+.act-time { font-size: 11.5px; color: var(--text-faint); font-variant-numeric: tabular-nums; width: 70px; flex: none; }
+.act-ico { width: 22px; text-align: center; flex: none; }
+.act-main { flex: 1; min-width: 0; }
+.act-line { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.act-action { font-weight: 600; }
+.act-target { color: var(--text-dim); }
+.act-summary { font-size: 12px; color: var(--text-dim); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.act-row.failed .act-summary { color: #ff9aa8; }
+.act-status { font-size: 11.5px; flex: none; }
+.act-status.ok { color: var(--success); }
+.act-status.bad { color: #ff7a8a; font-weight: 600; }
+.act-caret { width: 12px; color: var(--text-faint); flex: none; }
+.act-detail { position: relative; margin: -2px 0 6px 94px; border: 1px solid var(--stroke); border-radius: 10px; background: rgba(4,7,16,0.8); }
+.act-detail pre { margin: 0; padding: 12px 14px; font: 12px/1.6 ui-monospace, Consolas, monospace; color: var(--text-dim); white-space: pre-wrap; word-break: break-word; max-height: 360px; overflow: auto; }
+.act-copy { position: absolute; top: 8px; right: 8px; padding: 4px 10px; font-size: 11.5px; }
+.upd-admin { align-self: flex-start; margin-top: 4px; padding: 4px 10px; font-size: 11.5px; }

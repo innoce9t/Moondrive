@@ -111,6 +111,7 @@ const api = {
     available: () => ipcRenderer.invoke('winget:available'),
     list: () => ipcRenderer.invoke('winget:list'),
     cancelList: () => ipcRenderer.invoke('winget:cancelList'),
+    upgradeElevated: (id) => ipcRenderer.invoke('winget:upgradeElevated', id),
     others: () => ipcRenderer.invoke('winget:others'),
     upgrade: (ids) => ipcRenderer.invoke('winget:upgrade', ids),
     cancel: (id) => ipcRenderer.invoke('winget:cancel', id),
@@ -139,6 +140,16 @@ const api = {
       const listener = (_e, data) => cb(data);
       ipcRenderer.on('apps:progress', listener);
       return () => ipcRenderer.removeListener('apps:progress', listener);
+    },
+  },
+  activity: {
+    list: (opts) => ipcRenderer.invoke('activity:list', opts),
+    clear: () => ipcRenderer.invoke('activity:clear'),
+    openFile: () => ipcRenderer.invoke('activity:openFile'),
+    onNew: (cb) => {
+      const listener = (_e, data) => cb(data);
+      ipcRenderer.on('activity:new', listener);
+      return () => ipcRenderer.removeListener('activity:new', listener);
     },
   },
   changes: {

@@ -1615,6 +1615,16 @@ function onUpgradeStatus(s) {
       stopped: '<span class="badge-skip">stopped</span>',
     }[s.status];
     setUpdateStatus(s.id, html || '');
+    if (s.status === 'failed' && s.explain && s.explain.admin && row) {
+      const box = row.querySelector('.upd-fail');
+      if (box) {
+        const b = document.createElement('button');
+        b.className = 'ghost-btn upd-admin';
+        b.textContent = '🛡 Retry as admin';
+        b.onclick = () => retryUpgradeAsAdmin(s.id);
+        box.appendChild(b);
+      }
+    }
   }
   renderUpgradeProgress();
 }
@@ -2568,6 +2578,7 @@ function switchView(view) {
   if (view === 'backups') renderBackups();
   if (view === 'organize') renderOrganizePage();
   if (view === 'changes') renderChanges();
+  if (view === 'activity') renderActivity();
   if (view === 'settings') renderMcpCard();
   if (view === 'treemap' && treemap) {
     // The canvas has no size while hidden — measure and lay out now it's visible.
@@ -2675,6 +2686,7 @@ function bindUI() {
   initNavigator();
   initPolish();
   initChanges();
+  initActivity();
   $('#changes-rescan').addEventListener('click', () => {
     if (state.scan && !state.scanning) startScan(state.scan.root.path);
   });

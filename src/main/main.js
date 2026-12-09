@@ -18,6 +18,62 @@ const { Scheduler, cleanSchedule, nextRunOf, describe: describeSchedule } = requ
 const backup = require('./backup');
 const organizer = require('./organize');
 const scanDiff = require('./scan-diff');
+const { ActivityLog } = require('./activity-log');
+
+// ---------------------------------------------------------------------------
+// Activity log: every handler below that changes something is recorded.
+// ---------------------------------------------------------------------------
+let activityLog = null;
+function audit(entry) {
+  if (activityLog) activityLog.add(entry);
+}
+const brief = (x) => (typeof x === 'string' ? x : (x && (x.path || x.name || x.source || x.folderPath)) || '');
+const failed = (res) => !!res && (res.ok === false || !!res.error);
+const errOf = (res) => (res && (res.error || res.reason)) || '';
+/** channel → (args, result) => log entry, or null to skip */
+const AUDIT = {
+  'scan:start': ([p], r) => (r && r.superseded ? null : { kind: 'scan', action: r && r.cancelled ? 'Scan cancelled' : 'Scanned folder', target: p, summary: r && r.stats ? `${r.stats.files} files · ${r.stats.dirs} folders` : errOf(r) }),
+  'fs:trash': ([p], r) => ({ kind: 'files', action: 'Moved to Trash', target: p, summary: errOf(r) }),
+  'fs:trashMany': ([paths], r) => ({ kind: 'files', action: `Moved ${(paths || []).length} items to Trash`, target: (paths || [])[0] || '', summary: errOf(r), detail: paths }),
+  'fs:createFolder': ([a], r) => ({ kind: 'files', action: 'Created folder', target: a && a.parent ? path.join(a.parent, a.name || '') : '', summary: errOf(r) }),
+  'fs:move': ([a], r) => ({ kind: 'files', action: 'Moved / renamed', target: a ? `${a.from} → ${a.to}` : '', summary: errOf(r) }),
+  'organize:apply': ([a], r) => {
+    const res = (r && r.results) || [];
+    const okN = res.filter((x) => x.ok).length;
+    return { kind: 'organize', action: `Organized folder (${okN} of ${res.length} moved)`, target: a && a.folderPath, ok: okN === res.length, summary: res.filter((x) => !x.ok).map((x) => `${path.basename(x.from)}: ${x.error}`).slice(0, 5).join('; '), detail: res.map((x) => (x.ok ? `${x.from} → ${x.to}` : `FAILED ${x.from}: ${x.error}`)) };
+  },
+  'organize:undo': (_a, r) => ({ kind: 'organize', action: 'Undid organize', summary: errOf(r) }),
+  'backups:save': ([set], r) => ({ kind: 'backup', action: 'Saved backup settings', target: set && `${set.name || ''} (${set.source || ''} → ${set.destination || ''})`, summary: errOf(r) }),
+  'backups:delete': ([id], r) => ({ kind: 'backup', action: 'Deleted backup', target: id, summary: errOf(r) }),
+  'schedules:saveScan': ([s], r) => ({ kind: 'schedule', action: 'Saved scan schedule', target: brief(s), summary: errOf(r) }),
+  'schedules:deleteScan': ([id], r) => ({ kind: 'schedule', action: 'Deleted scan schedule', target: id, summary: errOf(r) }),
+  'sandbox:addRoot': (_a, r) => (r && r.canceled ? null : { kind: 'access', action: 'Granted folder access', target: brief(r) || (r && r.folders && r.folders.slice(-1)[0]) || '', summary: errOf(r) }),
+  'sandbox:removeFolder': ([f], r) => ({ kind: 'access', action: 'Removed folder access', target: f, summary: errOf(r) }),
+  'sandbox:grantSuggested': ([f], r) => ({ kind: 'access', action: 'Granted folder access', target: f, summary: errOf(r) }),
+  'settings:set': ([a], r) => (a && a.key ? { kind: 'settings', action: 'Changed setting', target: a.key, summary: errOf(r) } : null), // never the value (may be a key)
+  'startup:set': ([a], r) => ({ kind: 'apps', action: a && a.enable ? 'Enabled startup app' : 'Disabled startup app', target: a && a.entry && (a.entry.name || a.entry.command), summary: errOf(r) }),
+  'history:clear': (_a, r) => ({ kind: 'settings', action: 'Cleared scan history', summary: errOf(r) }),
+  'chatgpt:logout': (_a, r) => ({ kind: 'settings', action: 'Signed out of ChatGPT', summary: errOf(r) }),
+  'mcp:addToClaude': (_a, r) => ({ kind: 'settings', action: 'Added Moondrive MCP server to Claude', summary: errOf(r) }),
+};
+{
+  const handle = ipcMain.handle.bind(ipcMain);
+  ipcMain.handle = (channel, fn) =>
+    handle(channel, async (event, ...args) => {
+      const rule = AUDIT[channel];
+      if (!rule) return fn(event, ...args);
+      try {
+        const res = await fn(event, ...args);
+        const entry = rule(args, res);
+        if (entry) audit({ ok: !failed(res), ...entry });
+        return res;
+      } catch (e) {
+        const entry = rule(args, null);
+        if (entry) audit({ ...entry, ok: false, summary: e.message });
+        throw e;
+      }
+    });
+}
 const crypto = require('crypto');
 
 const isDev = process.argv.includes('--dev');
@@ -114,6 +170,7 @@ app.whenReady().then(() => {
   if (!gotLock) return;
   store = new Store(path.join(app.getPath('userData'), 'moondrive-settings.json'));
   scanCache = new ScanCache(path.join(app.getPath('userData'), 'scan-cache'));
+  activityLog = new ActivityLog(path.join(app.getPath('userData'), 'activity-log.jsonl'), (entry) => sendToUi('activity:new', entry));
   registerIpc();
   createWindow();
   createTray();
@@ -212,6 +269,7 @@ async function runJob(job) {
     if (!mainWindow) createWindow();
     // The window's scan queue runs it (after any scan in progress).
     sendToUi('schedule:scan', { path: job.item.path });
+    audit({ kind: 'schedule', action: 'Scheduled scan started', target: job.item.path });
     return { ok: true, summary: 'Scan started' };
   }
   return runBackupSet(job.item, { scheduled: true });
@@ -228,6 +286,13 @@ async function runBackupSet(set, { scheduled = false } = {}) {
       onProgress: (p) => sendToUi('backup:progress', { id: set.id, running: true, ...p }),
     });
     sendToUi('backup:progress', { id: set.id, running: false, result: res });
+    audit({
+      kind: 'backup',
+      action: res.cancelled ? 'Backup cancelled' : scheduled ? 'Scheduled backup ran' : 'Backup ran',
+      target: `${set.name} (${set.source} → ${set.destination})`,
+      ok: !!res.ok || !!res.cancelled,
+      summary: res.summary || res.error || '',
+    });
     if (res.ok) {
       if (scheduled || !mainWindow || !mainWindow.isVisible()) notify(`Backup “${set.name}” finished`, res.summary);
     } else if (!res.cancelled) notify(`Backup “${set.name}” failed`, res.error || 'Unknown error');
@@ -235,6 +300,7 @@ async function runBackupSet(set, { scheduled = false } = {}) {
   } catch (e) {
     sendToUi('backup:progress', { id: set.id, running: false, result: { ok: false, error: e.message } });
     notify(`Backup “${set.name}” failed`, e.message);
+    audit({ kind: 'backup', action: 'Backup failed', target: set.name, ok: false, summary: e.message });
     return { ok: false, error: e.message };
   } finally {
     runningBackups.delete(set.id);
@@ -1079,10 +1145,34 @@ env = { ELECTRON_RUN_AS_NODE = "1" }`;
         }
       },
       (status) => {
-        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('winget:status', status);
+        if (['done', 'failed', 'skipped', 'stopped'].includes(status.status)) {
+          audit({
+            kind: 'apps',
+            action: { done: 'Updated app', failed: 'App update failed', skipped: 'App update skipped', stopped: 'App update stopped' }[status.status],
+            target: status.id,
+            ok: status.status !== 'failed',
+            summary: status.explain ? `${status.explain.reason}${status.explain.hex ? ' (' + status.explain.hex + ')' : status.code ? ' (exit ' + status.code + ')' : ''} — ${status.explain.hint}` : '',
+            detail: status.lines,
+          });
+        }
+        const { lines, ...rest } = status;
+        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('winget:status', rest);
       }
     )
   );
+  ipcMain.handle('winget:upgradeElevated', async (_e, id) => {
+    const res = await systemTools.wingetUpgradeElevated(String(id), (pid, line) => sendToUi('winget:progress', { id: pid, line }));
+    audit({
+      kind: 'apps',
+      action: res.ok ? 'Updated app (as administrator)' : res.declined ? 'Admin permission declined' : 'App update failed (as administrator)',
+      target: id,
+      ok: !!res.ok,
+      summary: res.explain ? `${res.explain.reason}${res.explain.hex ? ' (' + res.explain.hex + ')' : ''} — ${res.explain.hint}` : res.code ? `exit ${res.code}` : '',
+      detail: res.lines,
+    });
+    const { lines, ...rest } = res;
+    return rest;
+  });
   ipcMain.handle('winget:cancel', (_e, id) => systemTools.wingetCancel(String(id)));
   ipcMain.handle('winget:cancelAll', () => systemTools.wingetCancelAll());
 
@@ -1107,12 +1197,31 @@ env = { ELECTRON_RUN_AS_NODE = "1" }`;
   ipcMain.handle('apps:uninstall', async (_e, id) => {
     const app = installedAppsById.get(id);
     if (!app) return { ok: false, error: 'Unknown app — refresh the list and try again.' };
-    return systemTools.uninstallApp(app, (line) => {
+    const lines = [];
+    const res = await systemTools.uninstallApp(app, (line) => {
+      lines.push(line);
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('apps:progress', { id, line });
       }
     });
+    audit({
+      kind: 'apps',
+      action: res.ok ? 'Uninstalled app' : res.declined ? 'Admin permission declined' : 'Uninstall failed',
+      target: `${app.name}${app.version ? ' ' + app.version : ''}`,
+      ok: !!res.ok,
+      summary: res.ok ? (res.restart ? 'Restart Windows to finish' : '') : res.error || (res.code != null ? `exit ${res.code}` : ''),
+      detail: lines,
+    });
+    return res;
   });
+
+  // --- Activity log --------------------------------------------------------
+  ipcMain.handle('activity:list', (_e, opts) => (activityLog ? activityLog.list(opts || {}) : []));
+  ipcMain.handle('activity:clear', () => {
+    if (activityLog) activityLog.clear();
+    return { ok: true };
+  });
+  ipcMain.handle('activity:openFile', () => shell.showItemInFolder(path.join(app.getPath('userData'), 'activity-log.jsonl')));
 
   // --- Scan history -------------------------------------------------------
   ipcMain.handle('history:list', () => store.getScanHistory());
