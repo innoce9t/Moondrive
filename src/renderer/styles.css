@@ -1223,3 +1223,71 @@ body:has(.modal-backdrop:not([hidden])) .ai-pill { display: none; }
 .details > .details-empty, .details > .details-content { flex: none; }
 .details > .folder-tree { flex: none; margin: auto -8px -8px; }
 .details > .folder-tree .ft-list { max-height: 42vh; }
+
+/* ================= UX polish ================= */
+/* Empty & loading states (driven by ui-polish.js) */
+.table-wrap.is-empty { display: none; }
+.dupes-summary.is-empty {
+  flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;
+  gap: 12px; flex: none; padding: 56px 24px; font-size: 13.5px; color: var(--text-dim); line-height: 1.6;
+  border: 1px dashed var(--stroke); border-radius: var(--radius); background: rgba(9,14,30,0.35);
+}
+.dupes-summary.is-empty::before {
+  content: attr(data-empty-icon); display: grid; place-items: center; width: 64px; height: 64px; border-radius: 18px;
+  font-size: 28px; color: var(--blue-bright); background: rgba(61,123,255,0.12); border: 1px solid var(--stroke);
+}
+.dupes-summary.is-loading::before {
+  content: ''; width: 40px; height: 40px; border-radius: 50%; background: none;
+  border: 3px solid rgba(61,123,255,0.18); border-top-color: var(--blue-bright); animation: polish-spin .9s linear infinite;
+}
+@keyframes polish-spin { to { transform: rotate(360deg); } }
+/* The call-to-action sits inside the bottom of the empty card. */
+.dupes-summary.is-empty:has(+ .empty-cta:not([hidden])) { padding-bottom: 100px; }
+.empty-cta { align-self: center; margin-top: -96px; position: relative; z-index: 1; margin-bottom: 44px; }
+
+/* Room to scroll past the floating Ask AI pill */
+.table-wrap, .history-list, .view-settings, .backup-list, .org-page { scroll-padding-bottom: 80px; }
+.table-wrap::after, .history-list::after, .backup-list::after, .org-page::after { content: ''; display: block; height: 72px; flex: none; }
+.view-settings { padding-bottom: 96px; }
+/* These pages scroll their own content (the view itself doesn't scroll) */
+.backup-list, .org-page { flex: 1; overflow-y: auto; min-height: 0; padding-right: 4px; }
+
+/* Top bar stays on one line at smaller window sizes */
+.stat-value, .stat-label { white-space: nowrap; }
+.search-wrap { flex: 0 1 300px; min-width: 170px; }
+.topbar-actions { flex: none; }
+.size-text { white-space: nowrap; }
+
+/* Details panel: secondary actions in two columns */
+.details-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.details-actions > .primary-btn, .details-actions > .danger-btn, .details-actions > #details-enter, .details-actions > #tm-details-enter { grid-column: 1 / -1; }
+.details-actions button[hidden] { display: none; }
+
+/* Sidebar: tighter so folders fit without scrolling */
+.nav-item { padding: 7px 12px; }
+.nav-group { padding-top: 10px; }
+.sidebar-footer { padding-top: 6px; }
+
+/* Floating colour key over the graph / treemap */
+.graph-wrap { position: relative; }
+.legend-dock {
+  position: absolute; left: 14px; bottom: 14px; z-index: 4; display: flex; align-items: center; gap: 8px;
+  padding: 6px 8px; border-radius: 12px; background: rgba(6,10,23,0.72); border: 1px solid var(--stroke); backdrop-filter: blur(8px);
+}
+.legend-dock .legend { grid-template-columns: repeat(4, auto); gap: 4px 12px; padding: 2px; }
+.legend-dock .legend-item { font-size: 11px; text-transform: capitalize; }
+.ld-toggle { border: 0; background: transparent; color: var(--text-faint); font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; cursor: pointer; padding: 3px 2px; }
+.ld-toggle:hover { color: var(--text); }
+.legend-dock.collapsed .legend { display: none; }
+
+.graph-wrap { container-type: inline-size; }
+@container (max-width: 820px) {
+  .legend-dock:not(.expanded) .legend { display: none; }
+}
+@media (max-width: 1250px) {
+  .search-kbd { display: none; }
+  .search-wrap input { padding-right: 10px; }
+}
+.sidebar::-webkit-scrollbar { width: 6px; }
+.sidebar::-webkit-scrollbar-thumb { background: transparent; border-radius: 6px; }
+.sidebar:hover::-webkit-scrollbar-thumb { background: rgba(120,140,200,0.25); }

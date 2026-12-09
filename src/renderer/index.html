@@ -89,8 +89,6 @@
       </div>
 
       <div class="sidebar-footer">
-        <div class="section-title"><span>Legend</span></div>
-        <div class="legend" id="legend"></div>
         <div class="app-version" id="app-version"></div>
       </div>
     </aside>
@@ -216,6 +214,11 @@
               <button class="danger-btn" id="details-trash">Move to Trash</button>
             </div>
           </div>
+          <!-- Colour legend: floats over the graph or treemap, whichever is showing. -->
+          <div class="legend-dock" id="legend-dock">
+            <button class="ld-toggle" title="Show or hide the colour key">Key</button>
+            <div class="legend" id="legend"></div>
+          </div>
           <!-- Folder tree: moves between the graph and treemap panels with the view. -->
           <div id="folder-tree" class="folder-tree" hidden></div>
         </aside>
@@ -289,7 +292,7 @@
           </div>
         </div>
 <div class="target-line" data-target-line></div>
-        <div id="dupes-summary" class="dupes-summary"></div>
+        <div id="dupes-summary" class="dupes-summary" data-empty-icon="⧉" data-cta="#find-dupes" data-cta-label="Find duplicates"></div>
         <div class="table-wrap"><div id="dupes-list"></div></div>
       </section>
 
@@ -303,7 +306,7 @@
           </div>
         </div>
 <div class="target-line" data-target-line></div>
-        <div id="junk-summary" class="dupes-summary"></div>
+        <div id="junk-summary" class="dupes-summary" data-empty-icon="⌫" data-cta="#find-junk" data-cta-label="Scan for junk"></div>
         <div class="table-wrap"><div id="junk-list"></div></div>
       </section>
 
@@ -336,7 +339,7 @@
             <button class="primary-btn" id="updates-upgrade-all" disabled>Upgrade all</button>
           </div>
         </div>
-        <div id="updates-summary" class="dupes-summary"></div>
+        <div id="updates-summary" class="dupes-summary" data-empty-icon="⭳"></div>
         <div class="table-wrap"><table class="data-table" id="updates-table"><tbody></tbody></table></div>
         <div class="console-out" id="updates-console" hidden></div>
       </section>
@@ -349,7 +352,7 @@
             <button class="ghost-btn" id="refresh-startup">Refresh</button>
           </div>
         </div>
-        <div id="startup-summary" class="dupes-summary"></div>
+        <div id="startup-summary" class="dupes-summary" data-empty-icon="⏻"></div>
         <div class="table-wrap"><table class="data-table" id="startup-table"><tbody></tbody></table></div>
       </section>
 
@@ -362,7 +365,7 @@
             <button class="ghost-btn" id="refresh-apps">Refresh</button>
           </div>
         </div>
-        <div id="apps-summary" class="dupes-summary"></div>
+        <div id="apps-summary" class="dupes-summary" data-empty-icon="⊖"></div>
         <div class="table-wrap"><table class="data-table" id="apps-table"><tbody></tbody></table></div>
         <div class="console-out" id="apps-console" hidden></div>
       </section>
@@ -664,6 +667,7 @@
   <script src="renderer.js"></script>
   <script src="automation.js"></script>
   <script src="navigator.js"></script>
+  <script src="ui-polish.js"></script>
   <script src="organize-ui.js"></script>
 </body>
 </html>

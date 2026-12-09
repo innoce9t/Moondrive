@@ -2374,6 +2374,7 @@ function switchView(view) {
   // The folder tree sits at the bottom of whichever right panel is showing.
   const treePanel = view === 'treemap' ? $('#treemap-details-panel') : view === 'graph' ? $('#details-panel') : null;
   if (treePanel && $('#folder-tree') && $('#folder-tree').parentElement !== treePanel) treePanel.appendChild($('#folder-tree'));
+  if ((view === 'graph' || view === 'treemap') && typeof dockLegend === 'function') dockLegend(view);
   const next = $(`.view[data-view="${view}"]`);
   if (motion() && next && next !== prev) {
     motion().viewIn(next);
@@ -2501,6 +2502,7 @@ function bindUI() {
   bindOrganizer();
   initAutomation();
   initNavigator();
+  initPolish();
 
   // chat
   $('#chat-form').addEventListener('submit', (e) => {
