@@ -37,6 +37,7 @@ const api = {
     },
     junk: () => ipcRenderer.invoke('scan:junk'),
     getChildren: (folderPath) => ipcRenderer.invoke('scan:getChildren', folderPath),
+    search: (query, limit) => ipcRenderer.invoke('scan:search', { query, limit }),
     onProgress: (cb) => {
       const listener = (_e, data) => cb(data);
       ipcRenderer.on('scan:progress', listener);
@@ -154,6 +155,7 @@ const api = {
     snapshots: (id) => ipcRenderer.invoke('backups:snapshots', id),
     openSnapshot: (id, name) => ipcRenderer.invoke('backups:openSnapshot', { id, name }),
     pickDest: () => ipcRenderer.invoke('backups:pickDest'),
+    pickExclude: (source) => ipcRenderer.invoke('backups:pickExclude', source),
     onProgress: (cb) => {
       const l = (_e, d) => cb(d);
       ipcRenderer.on('backup:progress', l);

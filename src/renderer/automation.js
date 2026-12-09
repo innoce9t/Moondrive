@@ -7,6 +7,23 @@
 
 const auto = { scans: [], backups: [], progress: new Map(), snapshots: new Map(), open: new Set() };
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+// Quick exclude presets for the backup editor (each adds/removes its patterns).
+const EXCLUDE_PRESETS = [
+  { label: 'Videos', patterns: ['*.mp4', '*.mkv', '*.mov', '*.avi', '*.wmv', '*.webm', '*.m4v'] },
+  { label: 'Disk images', patterns: ['*.iso', '*.img', '*.vhd', '*.vhdx', '*.vmdk'] },
+  { label: 'Installers', patterns: ['*.exe', '*.msi', '*.msix', '*.appx'] },
+  { label: 'Archives', patterns: ['*.zip', '*.rar', '*.7z', '*.tar', '*.gz'] },
+  { label: 'Temp & logs', patterns: ['*.tmp', '*.temp', '*.log', '*.bak', '*.crdownload', '*.part'] },
+  { label: 'Downloads folder', patterns: ['Downloads/'] },
+  { label: 'Game files', patterns: ['SteamLibrary/', 'Steam/', 'Epic Games/', 'Riot Games/'] },
+];
+
+/** A friendly default name: "Documents", or "C drive" for a drive root. */
+function backupNameFor(p) {
+  const clean = String(p || '').replace(/[\\/]+$/, '');
+  if (/^[a-z]:$/i.test(clean)) return `${clean[0].toUpperCase()} drive`;
+  return basename(p) || 'Backup';
+}
 
 async function loadJobs() {
   const r = await md.schedules.list();
@@ -184,6 +201,15 @@ async function openScanScheduleModal(item) {
   }
 }
 
+/** Path of `child` relative to `parent` with forward slashes, '' if equal, null if outside. */
+function relativeInside(child, parent) {
+  const c = normPath(child);
+  const p = normPath(parent).replace(/\\$/, '');
+  if (c === p) return '';
+  if (!c.startsWith(p + '\\')) return null;
+  return child.replace(/\\/g, '/').replace(/\/+$/, '').slice(parent.replace(/[\\/]+$/, '').length + 1);
+}
+
 function cleanErr(e) {
   return String((e && e.message) || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 }
@@ -222,7 +248,7 @@ function backupCardHTML(b) {
             running
               ? `<span class="bc-running">Backing up… ${formatNumber((p && p.files) || 0)} files · ${formatBytes((p && p.bytesCopied) || 0)} copied</span>`
               : `${b.lastRun ? `Last: ${timeAgo(b.lastRun)} — ${escapeHtml(b.lastResult || '')}` : 'Never run'}${b.schedule.enabled ? ` · Next: ${nextRunText(b.nextRun)}` : ''}`
-          } · keeps ${b.keep}${b.skipCaches ? ' · skips caches' : ''}</div>
+          } · keeps ${b.keep}${b.skipCaches ? ' · skips caches' : ''}${(b.exclude || []).length ? ` · ${b.exclude.length} exclude rule${b.exclude.length === 1 ? '' : 's'}` : ''}${b.maxFileMB ? ` · files ≤ ${b.maxFileMB} MB` : ''}</div>
         </div>
         ${running ? '<button class="ghost-btn bc-cancel">Stop</button>' : '<button class="primary-btn bc-run">Back up now</button>'}
         <button class="ghost-btn bc-edit">Edit</button>
@@ -270,7 +296,7 @@ async function loadSnapshots(id) {
       <span class="auto-dot on"></span>
       <div class="bs-when"><b>${new Date(s.finishedAt).toLocaleString()}</b>${i === 0 ? ' <span class="op-new">latest</span>' : ''}<small>${timeAgo(s.finishedAt)}</small></div>
       <div class="bs-stat">${formatNumber(s.files)} files · ${formatBytes(s.totalBytes)}</div>
-      <div class="bs-stat">${formatNumber(s.copied)} changed (${formatBytes(s.bytesCopied)}) · ${formatNumber(s.linked)} unchanged${s.errors ? ` · <span class="warn">${s.errors} skipped</span>` : ''}</div>
+      <div class="bs-stat">${formatNumber(s.copied)} changed (${formatBytes(s.bytesCopied)}) · ${formatNumber(s.linked)} unchanged${s.excluded ? ` · ${formatNumber(s.excluded)} excluded` : ''}${s.errors ? ` · <span class="warn">${s.errors} couldn’t be read</span>` : ''}</div>
       <button class="ghost-btn bs-open" data-name="${s.name}">Open</button>
     </div>`
     )
@@ -297,6 +323,16 @@ async function openBackupModal(b) {
       <label class="field"><span>Keep the last</span><div class="key-row"><input class="bk-keep" type="number" min="1" max="365" value="${b ? b.keep : 10}"><span class="bk-unit">backups</span></div></label>
       <label class="switch-row"><span>Skip caches <small>(node_modules, build output…)</small></span><input type="checkbox" class="bk-skip" ${!b || b.skipCaches ? 'checked' : ''}></label>
     </div>
+    <details class="bk-exclude-box" ${b && ((b.exclude || []).length || b.maxFileMB) ? 'open' : ''}>
+      <summary>Exclude files &amp; folders <span class="bk-ex-count"></span></summary>
+      <div class="bk-presets">${EXCLUDE_PRESETS.map((p, i) => `<button type="button" class="bk-preset" data-i="${i}" title="${escapeHtml(p.patterns.join(' '))}">${escapeHtml(p.label)}</button>`).join('')}</div>
+      <textarea class="bk-exclude" rows="4" spellcheck="false" placeholder="One rule per line, e.g.\n*.iso            (files by type)\nnode_modules     (any folder with this name)\nVideos/Old       (a path inside the backed-up folder)">${escapeHtml((b && b.exclude ? b.exclude : []).join('\n'))}</textarea>
+      <div class="bk-ex-row">
+        <button type="button" class="ghost-btn bk-ex-folder">＋ Exclude a folder…</button>
+        <label class="bk-ex-size">Skip files larger than <input type="number" class="bk-maxmb" min="0" step="100" value="${b && b.maxFileMB ? b.maxFileMB : ''}" placeholder="no limit"> MB</label>
+      </div>
+      <label class="switch-row"><span>Skip Windows &amp; program files <small>(Windows, Program Files, AppData, page file — recommended for whole drives)</small></span><input type="checkbox" class="bk-sys" ${!b || b.skipSystem !== false ? 'checked' : ''}></label>
+    </details>
     ${scheduleEditorHTML(b ? b.schedule : { enabled: true, freq: 'daily', time: '01:00' })}
     <div class="modal-actions">
       ${b ? '<button class="ghost-btn danger-ghost bk-delete" title="Removes this backup job. Existing backup folders stay on disk.">Delete job</button>' : ''}
@@ -308,11 +344,47 @@ async function openBackupModal(b) {
   const nameInput = modal.querySelector('.bk-name');
   const sourceSel = modal.querySelector('.bk-source');
   const autoName = () => {
-    if (!nameInput.dataset.touched) nameInput.value = basename(sourceSel.value) || sourceSel.value.replace(/[\\/:]+/g, '') || 'Backup';
+    if (!nameInput.dataset.touched) nameInput.value = backupNameFor(sourceSel.value);
   };
   nameInput.addEventListener('input', () => (nameInput.dataset.touched = '1'));
   sourceSel.addEventListener('change', autoName);
   if (!b) autoName();
+  const exArea = modal.querySelector('.bk-exclude');
+  const exLines = () => exArea.value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const syncPresets = () => {
+    const have = new Set(exLines().map((l) => l.toLowerCase()));
+    modal.querySelectorAll('.bk-preset').forEach((btn) => {
+      const p = EXCLUDE_PRESETS[Number(btn.dataset.i)];
+      btn.classList.toggle('on', p.patterns.every((x) => have.has(x.toLowerCase())));
+    });
+    const n = exLines().length + (Number(modal.querySelector('.bk-maxmb').value) > 0 ? 1 : 0);
+    modal.querySelector('.bk-ex-count').textContent = n ? `· ${n} rule${n === 1 ? '' : 's'}` : '';
+  };
+  modal.querySelectorAll('.bk-preset').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      const p = EXCLUDE_PRESETS[Number(btn.dataset.i)];
+      const lines = exLines();
+      const lower = new Set(p.patterns.map((x) => x.toLowerCase()));
+      exArea.value = (btn.classList.contains('on')
+        ? lines.filter((l) => !lower.has(l.toLowerCase()))
+        : [...lines, ...p.patterns.filter((x) => !lines.some((l) => l.toLowerCase() === x.toLowerCase()))]
+      ).join('\n');
+      syncPresets();
+    })
+  );
+  exArea.addEventListener('input', syncPresets);
+  modal.querySelector('.bk-maxmb').addEventListener('input', syncPresets);
+  modal.querySelector('.bk-ex-folder').onclick = async () => {
+    const src = sourceSel.value;
+    const r = await md.backups.pickExclude(src);
+    if (r.canceled) return;
+    const rel = relativeInside(r.dir, src);
+    if (rel === null) return toast('Pick a folder inside the one being backed up', 'info');
+    if (!rel) return toast('That’s the whole backup folder', 'info');
+    exArea.value = [...exLines(), `${rel}/`].join('\n');
+    syncPresets();
+  };
+  syncPresets();
   modal.querySelector('.bk-pick').onclick = async () => {
     const r = await md.backups.pickDest();
     if (!r.canceled) {
@@ -330,6 +402,9 @@ async function openBackupModal(b) {
         dest,
         keep: Number(modal.querySelector('.bk-keep').value) || 10,
         skipCaches: modal.querySelector('.bk-skip').checked,
+        skipSystem: modal.querySelector('.bk-sys').checked,
+        exclude: exLines(),
+        maxFileMB: Number(modal.querySelector('.bk-maxmb').value) || 0,
         schedule: readSchedule(modal),
       });
       closeJobModal();

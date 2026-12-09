@@ -25,7 +25,65 @@ const CACHE_DIRS = new Set([
   'node_modules', '.cache', 'cache', 'caches', '__pycache__', '.pytest_cache', '.mypy_cache',
   '.gradle', '.next', '.nuxt', '.turbo', '.parcel-cache', 'dist', 'build', 'out', 'target', '.venv', 'venv',
 ]);
-const ALWAYS_SKIP = new Set(['$RECYCLE.BIN', 'System Volume Information', 'Thumbs.db', 'desktop.ini']);
+const ALWAYS_SKIP = new Set(['$recycle.bin', 'system volume information', 'thumbs.db', 'desktop.ini']);
+// Skipped when "skip Windows & program files" is on. Top-level names only apply
+// directly under a drive root; the rest apply anywhere.
+const SYSTEM_TOP = new Set([
+  'windows', 'program files', 'program files (x86)', 'programdata', 'recovery', '$winreagent',
+  '$windows.~bt', '$windows.~ws', 'windows.old', 'perflogs', 'msocache', 'config.msi', 'onedrivetemp',
+]);
+const SYSTEM_ANY = new Set(['appdata', 'pagefile.sys', 'hiberfil.sys', 'swapfile.sys', 'dumpstack.log.tmp', 'ntuser.dat', 'ntuser.dat.log1', 'ntuser.dat.log2']);
+
+/** Normalise the user's exclude list: trimmed, de-duplicated, bounded. */
+function cleanExcludes(list) {
+  const arr = Array.isArray(list) ? list : String(list || '').split(/[,;\r\n]+/);
+  const out = [];
+  for (const raw of arr) {
+    const p = String(raw || '').trim().split('\\').join('/').replace(/^\.\//, '').slice(0, 200);
+    if (p && !out.some((x) => x.toLowerCase() === p.toLowerCase())) out.push(p);
+    if (out.length >= 200) break;
+  }
+  return out;
+}
+
+function globToRe(glob) {
+  let re = '';
+  for (let i = 0; i < glob.length; i++) {
+    const c = glob[i];
+    if (c === '*') {
+      if (glob[i + 1] === '*') {
+        i++;
+        if (glob[i + 1] === '/') {
+          re += '(?:.*/)?'; // "**/" = any number of folders, including none
+          i++;
+        } else re += '.*';
+      } else re += '[^/]*';
+    } else if (c === '?') re += '[^/]';
+    else re += c.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+  }
+  return re;
+}
+
+/**
+ * Build a matcher from exclude patterns:
+ *   *.iso          any file/folder whose name matches
+ *   Downloads      anything named Downloads, at any depth
+ *   Videos/Old     that path, relative to the backed-up folder
+ *   temp/          folders only (trailing slash)
+ */
+function excludeMatcher(patterns) {
+  const rules = cleanExcludes(patterns).map((p) => {
+    const dirOnly = p.endsWith('/');
+    const body = dirOnly ? p.replace(/\/+$/, '') : p;
+    const byPath = body.includes('/');
+    return { dirOnly, byPath, re: new RegExp(`^${globToRe(byPath ? body.replace(/^\/+/, '') : body)}$`, 'i') };
+  });
+  if (!rules.length) return () => false;
+  return (rel, name, isDir) => {
+    const relU = rel.split(path.sep).join('/');
+    return rules.some((r) => (!r.dirOnly || isDir) && r.re.test(r.byPath ? relU : name));
+  };
+}
 
 function stamp(d = new Date()) {
   const p = (n) => String(n).padStart(2, '0');
@@ -97,7 +155,11 @@ async function runBackup(set, { onProgress = () => {}, isCancelled = () => false
   const final = path.join(root, name);
   await fsp.mkdir(partial, { recursive: true });
 
-  const stats = { files: 0, dirs: 0, copied: 0, linked: 0, bytesCopied: 0, totalBytes: 0, errors: [] };
+  const stats = { files: 0, dirs: 0, copied: 0, linked: 0, bytesCopied: 0, totalBytes: 0, excluded: 0, excludedBytes: 0, errors: [] };
+  const isExcluded = excludeMatcher(set.exclude);
+  const maxBytes = Number(set.maxFileMB) > 0 ? Number(set.maxFileMB) * 1024 * 1024 : 0;
+  const skipSystem = set.skipSystem !== false;
+  const sourceIsDriveRoot = path.parse(path.resolve(set.source)).root.toLowerCase() === path.resolve(set.source).toLowerCase();
   const started = Date.now();
   let linkWorks = true;
   let lastReport = 0;
@@ -127,11 +189,17 @@ async function runBackup(set, { onProgress = () => {}, isCancelled = () => false
     await fsp.mkdir(path.join(partial, rel), { recursive: true });
     stats.dirs++;
     for (const ent of entries) {
-      if (ALWAYS_SKIP.has(ent.name)) continue;
+      const lower = ent.name.toLowerCase();
+      if (ALWAYS_SKIP.has(lower)) continue;
       const childRel = rel ? path.join(rel, ent.name) : ent.name;
       if (ent.isSymbolicLink()) continue; // never follow links/junctions out of the tree
+      if (skipSystem && (SYSTEM_ANY.has(lower) || (!rel && sourceIsDriveRoot && SYSTEM_TOP.has(lower)))) continue;
+      if (isExcluded(childRel, ent.name, ent.isDirectory())) {
+        stats.excluded++;
+        continue;
+      }
       if (ent.isDirectory()) {
-        if (set.skipCaches !== false && CACHE_DIRS.has(ent.name.toLowerCase())) continue;
+        if (set.skipCaches !== false && CACHE_DIRS.has(lower)) continue;
         queue.push(childRel);
       } else if (ent.isFile()) {
         fileJobs.push(childRel);
@@ -163,6 +231,11 @@ async function runBackup(set, { onProgress = () => {}, isCancelled = () => false
       st = await fsp.stat(src);
     } catch (e) {
       return fail(rel, e);
+    }
+    if (maxBytes && st.size > maxBytes) {
+      stats.excluded++;
+      stats.excludedBytes += st.size;
+      return;
     }
     stats.files++;
     stats.totalBytes += st.size;
@@ -236,8 +309,8 @@ async function runBackup(set, { onProgress = () => {}, isCancelled = () => false
     ...stats,
     errors: stats.errors.length,
     ms: Date.now() - started,
-    summary: `${stats.files} files · ${stats.copied} copied, ${stats.linked} unchanged${stats.errors.length ? ` · ${stats.errors.length} skipped` : ''}`,
+    summary: `${stats.files} files · ${stats.copied} copied, ${stats.linked} unchanged${stats.excluded ? ` · ${stats.excluded} excluded` : ''}${stats.errors.length ? ` · ${stats.errors.length} couldn’t be read` : ''}`,
   };
 }
 
-module.exports = { runBackup, listSnapshots, validateSet, setDir, safeName, MANIFEST };
+module.exports = { runBackup, listSnapshots, validateSet, setDir, safeName, cleanExcludes, excludeMatcher, MANIFEST };

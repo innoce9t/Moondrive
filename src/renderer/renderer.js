@@ -453,6 +453,7 @@ function applyScanResult(result) {
 
 /** Toggle every bit of UI that depends on whether a scan is running. */
 function setScanningUI(on, folderPath) {
+  setTimeout(() => typeof renderFolderTree === 'function' && renderFolderTree(), 0);
   $('#scan-overlay').hidden = true; // never block: progress lives in the sidebar card
   $('#scan-banner').hidden = !on;
   const card = $('#scan-status');
@@ -664,6 +665,7 @@ async function renderCurrentFolder() {
   renderBreadcrumbs();
   clearDetails();
   clearTmDetails();
+  renderFolderTree();
 }
 
 function renderBreadcrumbs() {
@@ -737,7 +739,7 @@ function renderDetailsHere() {
   const el = $('#details-here');
   if (!el) return;
   const f = currentFolder();
-  if (!f || f._synthetic || state.scanning) {
+  if (true || !f || f._synthetic || state.scanning) {
     el.innerHTML = '';
     return;
   }
@@ -2494,6 +2496,7 @@ function bindUI() {
   // folder organizer + schedules/backups/MCP live in organize-ui.js / automation.js
   bindOrganizer();
   initAutomation();
+  initNavigator();
 
   // chat
   $('#chat-form').addEventListener('submit', (e) => {
@@ -2599,6 +2602,11 @@ function bindUI() {
     if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'j') {
       e.preventDefault();
       toggleAiPanel();
+      return;
+    }
+    if (mod && !e.shiftKey && e.key.toLowerCase() === 'f') {
+      e.preventDefault();
+      focusSearch();
       return;
     }
     if (mod && /^[1-9]$/.test(e.key)) {

@@ -82,6 +82,7 @@
           <button class="mini-btn" id="add-folder-btn" title="Grant a folder">＋</button>
         </div>
         <div id="folder-list" class="folder-list"></div>
+        <div id="folder-tree" class="folder-tree" hidden></div>
         <button class="ghost-btn danger-ghost" id="add-root-btn">Grant root access…</button>
       </div>
 
@@ -102,6 +103,12 @@
           <span class="fs-caret">▾</span>
         </button>
         <div class="breadcrumbs" id="breadcrumbs"></div>
+        <div class="search-wrap">
+          <span class="search-ico">⌕</span>
+          <input id="search-input" type="search" placeholder="Search files &amp; folders…" autocomplete="off" spellcheck="false" />
+          <kbd class="search-kbd">Ctrl F</kbd>
+          <div class="search-results" id="search-results" hidden></div>
+        </div>
         <div class="topbar-actions">
           <div class="stat-pill" id="stat-total">
             <span class="stat-label">Total</span>
@@ -640,6 +647,7 @@
   <script src="treemap.js"></script>
   <script src="renderer.js"></script>
   <script src="automation.js"></script>
+  <script src="navigator.js"></script>
   <script src="organize-ui.js"></script>
 </body>
 </html>

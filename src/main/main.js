@@ -476,6 +476,43 @@ function registerIpc() {
     return { ok: true, path: node.path, children: (node.children || []).map(shallowNode) };
   });
 
+  // Name search over the loaded scan (no disk access). Plain text matches
+  // anywhere in the name; * and ? work as wildcards. Best matches first.
+  ipcMain.handle('scan:search', (_e, { query, limit = 40 } = {}) => {
+    if (!lastScan) return { ok: false, error: 'No scan loaded.' };
+    const q = String(query || '').trim().toLowerCase();
+    if (!q) return { ok: true, results: [], total: 0 };
+    const glob = /[*?]/.test(q)
+      ? new RegExp(`^${q.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`)
+      : null;
+    const hits = [];
+    let total = 0;
+    const stack = [lastScan.root];
+    while (stack.length) {
+      const n = stack.pop();
+      if (n !== lastScan.root) {
+        const name = String(n.name || '').toLowerCase();
+        let rank = -1;
+        if (glob) rank = glob.test(name) ? 2 : -1;
+        else if (name === q) rank = 0;
+        else if (name.startsWith(q)) rank = 1;
+        else if (name.includes(q)) rank = 2;
+        if (rank >= 0) {
+          total++;
+          if (hits.length < 2000) hits.push({ n, rank });
+        }
+      }
+      if (n.children) for (const c of n.children) stack.push(c);
+    }
+    hits.sort((a, b) => a.rank - b.rank || (a.n.type === b.n.type ? 0 : a.n.type === 'dir' ? -1 : 1) || b.n.size - a.n.size);
+    const max = Math.max(1, Math.min(200, limit));
+    return {
+      ok: true,
+      total,
+      results: hits.slice(0, max).map(({ n }) => ({ ...shallowNode(n), parent: path.dirname(n.path) })),
+    };
+  });
+
   // Runs async in the background (no blocking reads), reporting progress.
   let dupesRun = null;
   ipcMain.handle('scan:duplicates', async (e) => {
@@ -691,6 +728,16 @@ function registerIpc() {
       dest: set.dest,
       keep: Math.max(1, Math.min(365, Number(set.keep) || 10)),
       skipCaches: set.skipCaches !== false,
+      skipSystem: set.skipSystem !== false,
+      // Absolute folder paths (from the folder picker) become paths relative to the source.
+      exclude: backup.cleanExcludes(set.exclude)
+        .map((p) => {
+          if (!/^[a-z]:\//i.test(p) && !p.startsWith('//')) return p;
+          const rel = path.relative(set.source, p);
+          return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel.split(path.sep).join('/') : null;
+        })
+        .filter(Boolean),
+      maxFileMB: Math.max(0, Math.min(1024 * 1024, Number(set.maxFileMB) || 0)),
       schedule,
       nextRun: nextRunOf(schedule),
     };
@@ -725,6 +772,7 @@ function registerIpc() {
       linked: s.manifest.linked,
       bytesCopied: s.manifest.bytesCopied,
       totalBytes: s.manifest.totalBytes,
+      excluded: s.manifest.excluded || 0,
       errors: (s.manifest.errors || []).length,
       finishedAt: s.manifest.finishedAt,
     }));
@@ -734,6 +782,15 @@ function registerIpc() {
     if (!set || !/^\d{4}-\d{2}-\d{2}_\d{6}$/.test(name)) return { ok: false };
     await shell.openPath(path.join(backup.setDir(set), name));
     return { ok: true };
+  });
+  ipcMain.handle('backups:pickExclude', async (_e, source) => {
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: 'Choose a folder to leave out of this backup',
+      defaultPath: source || undefined,
+      properties: ['openDirectory'],
+    });
+    if (result.canceled || !result.filePaths.length) return { canceled: true };
+    return { canceled: false, dir: result.filePaths[0] };
   });
   ipcMain.handle('backups:pickDest', async () => {
     const result = await dialog.showOpenDialog(mainWindow, {
