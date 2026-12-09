@@ -1564,7 +1564,12 @@ function onUpgradeStatus(s) {
     if (upg.current === s.id) upg.current = null;
     const html = {
       done: '<span class="badge-done">✓ updated</span>',
-      failed: `<span class="badge-fail">failed${s.code ? ' (' + s.code + ')' : ''}</span>`,
+      failed: s.explain
+        ? `<div class="upd-fail" title="${escapeHtml([s.explain.hex || (s.code != null ? 'exit ' + s.code : ''), s.explain.hint].filter(Boolean).join(' — '))}">
+             <span class="badge-fail">✕ ${escapeHtml(s.explain.reason)}</span>
+             ${s.explain.hint ? `<span class="upd-hint">${escapeHtml(s.explain.hint)}</span>` : ''}
+           </div>`
+        : `<span class="badge-fail">failed${s.code ? ' (' + s.code + ')' : ''}</span>`,
       skipped: '<span class="badge-skip">skipped</span>',
       stopped: '<span class="badge-skip">stopped</span>',
     }[s.status];

@@ -180,6 +180,73 @@ function wingetPhase(line) {
   return null;
 }
 
+/**
+ * Turn a failed winget run into something a person can act on. Matches the
+ * console output first (most specific), then winget's own HRESULT codes, then
+ * the installer's exit code (MSI codes are the usual suspects).
+ * Returns { reason, hint, hex }.
+ */
+function explainWingetFailure(code, lines = []) {
+  const text = lines.join('\n').toLowerCase();
+  const hex = typeof code === 'number' && code > 0xffff ? '0x' + (code >>> 0).toString(16).toUpperCase() : null;
+  const installerCode = (text.match(/installer failed with exit code:?\s*(-?\d+)/) || [])[1];
+  const has = (...needles) => needles.some((n) => text.includes(n));
+  const out = (reason, hint) => ({ reason, hint, hex });
+
+  if (has('version number cannot be determined')) return out('Installed version unknown', 'winget can’t read the installed version — update it from the app itself.');
+  if (has('no applicable upgrade', 'no newer package versions', 'no available upgrade')) return out('Already up to date', 'Refresh the list; this update may already be installed.');
+  if (has('is pinned', 'package is pinned')) return out('Pinned in winget', 'Remove the pin with “winget pin remove” to upgrade it.');
+  if (has('install technology is different', 'install technology of the newer version')) return out('Different installer type', 'Uninstall the current version, then install the new one.');
+  if (has('hash does not match', 'installer hash mismatch')) return out('Download didn’t match', 'The publisher changed the file; try again later.');
+
+  // The installer's own exit code is more specific than anything else below.
+  const MSI = {
+    1602: ['Cancelled', ''],
+    1603: ['Installer error (1603)', 'Often needs admin rights or a closed app; check the log below.'],
+    1618: ['Another install is running', 'Wait for it to finish and try again.'],
+    1638: ['Another version is installed', 'Uninstall the current version first.'],
+    1730: ['Needs administrator rights', 'Approve the Windows prompt, or run Moondrive as administrator.'],
+    3010: ['Restart needed', 'Restart Windows to finish.'],
+  };
+  if (installerCode && MSI[Number(installerCode)]) return out(...MSI[Number(installerCode)]);
+
+  if (has('currently running', 'close the application', 'files in use', 'is in use by')) return out('App is open', 'Close the app and try again.');
+  if (has('restart required', 'reboot required', 'requires a restart', 'requires a reboot')) return out('Restart needed', 'Restart Windows, then try again.');
+  if (has('access is denied', 'requires elevation', 'must be an administrator')) return out('Needs administrator rights', 'Approve the Windows prompt, or run Moondrive as administrator.');
+  if (has('no package found', 'no installed package found')) return out('Package not found', 'It may have been removed or renamed; refresh the list.');
+  if (has('agreements were not agreed', 'agreements were not accepted')) return out('Agreement not accepted', 'Upgrade it once from a terminal with winget to accept its terms.');
+  if (has('download failed', 'failed to download', 'unable to download', 'network error', 'no internet', 'timed out', 'could not resolve')) return out('Download failed', 'Check your connection and try again.');
+  if (installerCode) return out(`Installer error (${installerCode})`, 'See the log below for details.');
+
+  const W = {
+    0x8a15002b: ['No applicable update', 'winget couldn’t match the installed version; refresh the list or update it from the app itself.'],
+    0x8a150011: ['Download didn’t match', 'The publisher changed the file; try again later.'],
+    0x8a150010: ['Several packages match', 'Update it from the app itself or from a terminal.'],
+    0x8a150014: ['Package not found', 'Refresh the list.'],
+    0x8a150056: ['Pinned in winget', 'Remove the pin with “winget pin remove”.'],
+    0x8a150061: ['Package not found', 'Refresh the list.'],
+    0x8a150101: ['App is open', 'Close the app and try again.'],
+    0x8a150102: ['Another install is running', 'Wait for it to finish and try again.'],
+    0x8a150103: ['A file is in use', 'Close the app and try again.'],
+    0x8a150104: ['A dependency is missing', 'Install the missing dependency first.'],
+    0x8a150105: ['Disk is full', 'Free up space and try again.'],
+    0x8a150106: ['Not enough memory', 'Close other apps and try again.'],
+    0x8a150107: ['No internet connection', 'Connect and try again.'],
+    0x8a150109: ['Restart needed', 'Restart Windows to finish, then try again.'],
+    0x8a15010a: ['Restart needed', 'Restart Windows, then try again.'],
+    0x8a15010b: ['Installation was cancelled', ''],
+    0x8a15010c: ['A newer version is already installed', 'Refresh the list.'],
+    0x8a15010d: ['Blocked by policy', 'Your organisation blocks this install.'],
+    0x8a15010e: ['Dependencies failed', 'Try updating it from the app itself.'],
+    0x8a15010f: ['App is open', 'Close the app and try again.'],
+  };
+  const w = typeof code === 'number' && W[code >>> 0];
+  if (w) return out(w[0], w[1]);
+
+  if (code === 1603 || code === 1618 || code === 3010) return out(...MSI[code]);
+  return out('Update failed', hex ? `winget error ${hex}. See the log below.` : 'See the log below for details.');
+}
+
 // The running upgrade queue (one at a time, like winget itself).
 let upgradeJob = null;
 
@@ -231,10 +298,15 @@ async function wingetUpgrade(ids, onLine, onStatus = () => {}) {
             '--accept-package-agreements',
             '--accept-source-agreements',
             '--disable-interactivity',
+            // Upgrade even when winget can't read the installed version, or the
+            // package has a non-blocking pin — otherwise it refuses (0x8A15002B).
+            '--include-unknown',
+            '--include-pinned',
           ],
           { windowsHide: true }
         );
         job.child = child;
+        const logTail = [];
         let buf = '';
         let last = { phase: 'starting', pct: null };
         const push = (chunk) => {
@@ -257,13 +329,20 @@ async function wingetUpgrade(ids, onLine, onStatus = () => {}) {
           }
           for (const line of parts) {
             const clean = stripAnsi(line.split('\r').pop());
-            if (clean && clean.trim() && !/^[\s█▒\-\\|/]*$/.test(clean) && !/^\s*[█▒]/.test(clean)) onLine && onLine(id, clean);
+            if (clean && clean.trim() && !/^[\s█▒\-\\|/]*$/.test(clean) && !/^\s*[█▒]/.test(clean)) {
+              logTail.push(clean);
+              if (logTail.length > 60) logTail.shift();
+              onLine && onLine(id, clean);
+            }
           }
         };
         child.stdout.on('data', push);
         child.stderr.on('data', push);
         child.on('error', (e) => resolve({ id, ok: false, error: e.message }));
-        child.on('close', (code) => resolve({ id, ok: code === 0, code }));
+        child.on('close', (code) => {
+          if (buf.trim()) logTail.push(stripAnsi(buf.split('\r').pop()));
+          resolve({ id, ok: code === 0, code, explain: code === 0 ? null : explainWingetFailure(code, logTail) });
+        });
       });
       job.child = null;
       job.current = null;
@@ -274,7 +353,7 @@ async function wingetUpgrade(ids, onLine, onStatus = () => {}) {
         result.status = result.ok ? 'done' : 'failed';
       }
       results.push(result);
-      onStatus({ id, status: result.status, code: result.code, index: i, total: ids.length });
+      onStatus({ id, status: result.status, code: result.code, explain: result.explain, index: i, total: ids.length });
     }
   } finally {
     upgradeJob = null;
@@ -565,6 +644,7 @@ module.exports = {
   wingetCancel,
   wingetCancelAll,
   wingetPhase, // exported for testing
+  explainWingetFailure, // exported for testing
   parseWingetUpgrade, // exported for testing
   parsePsJson, // exported for testing
   stripAnsi, // exported for testing

@@ -1371,3 +1371,7 @@ body:has(.modal-backdrop:not([hidden])) .ai-pill { display: none; }
 #updates-table tr.upd-done .to { color: var(--success); }
 #updates-table tr.upd-failed { box-shadow: inset 3px 0 0 #ff5a6e; }
 .list-tools [hidden] { display: none !important; }
+
+.upd-fail { display: flex; flex-direction: column; gap: 2px; line-height: 1.35; }
+.upd-fail .badge-fail { font-weight: 600; }
+.upd-hint { font-size: 11px; color: var(--text-dim); white-space: normal; }
