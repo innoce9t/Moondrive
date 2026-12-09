@@ -42,8 +42,8 @@
         <button class="nav-item" data-view="junk">
           <span class="nav-ico">⌫</span><span class="nav-label">Junk &amp; cache</span><kbd>6</kbd>
         </button>
-        <button class="nav-item" data-view="assistant">
-          <span class="nav-ico">✦</span><span class="nav-label">AI assistant</span><kbd>7</kbd>
+        <button class="nav-item" data-view="assistant" data-opens="ai-panel">
+          <span class="nav-ico">✦</span><span class="nav-label">AI assistant</span><kbd>J</kbd>
         </button>
 
         <div class="nav-group">System</div>
@@ -70,6 +70,7 @@
         </div>
         <div class="ss-bar"><span class="ss-bar-fill"></span></div>
         <div class="ss-meta"><span id="ss-files">0</span> files · <span id="ss-size">0 B</span> · <span id="ss-elapsed">0s</span></div>
+        <div class="ss-queue" id="ss-queue" hidden></div>
       </button>
 
       <div class="sidebar-section">
@@ -282,30 +283,6 @@
       </section>
 
       <!-- View: Assistant -->
-      <section class="view view-assistant" data-view="assistant">
-        <div class="chat">
-          <div class="chat-log" id="chat-log">
-            <div class="chat-intro">
-              <div class="chat-orb"></div>
-              <h2>Organisation assistant</h2>
-              <p>Ask <span id="assistant-provider-name">the AI</span> how to declutter and structure your drive.
-                 It sees your scan's aggregate stats and largest items — never file contents.</p>
-              <button class="provider-badge" id="assistant-provider" title="Change AI provider in Settings"></button>
-              <div class="chat-suggestions">
-                <button data-prompt="What should I delete first to free up the most space?">What can I delete first?</button>
-                <button data-prompt="Suggest a clean folder structure for organising these files.">Suggest a folder structure</button>
-                <button data-prompt="Which of my largest files look safe to archive or remove?">Review my largest files</button>
-              </div>
-            </div>
-          </div>
-          <form class="chat-input" id="chat-form">
-            <textarea id="chat-text" rows="1" placeholder="Ask about organising your drive…"></textarea>
-            <button type="button" class="ghost-btn" id="chat-clear" title="Start a new conversation">New chat</button>
-            <button type="submit" class="primary-btn" id="chat-send">Send</button>
-          </form>
-        </div>
-      </section>
-
       <!-- View: App updates (winget) -->
       <section class="view view-list" data-view="updates">
         <div class="list-head">
@@ -380,14 +357,12 @@
               </div>
               <button class="link-btn" id="chatgpt-import">Already signed in to the Codex CLI? Import that login</button>
               <label class="field">
-                <span>Model</span>
-                <input type="text" id="chatgpt-model" list="chatgpt-models" placeholder="gpt-5" spellcheck="false" />
-                <datalist id="chatgpt-models">
-                  <option value="gpt-5"></option>
-                  <option value="gpt-5-codex"></option>
-                  <option value="gpt-5.1"></option>
-                  <option value="gpt-5.1-codex"></option>
-                </datalist>
+                <span>Model <small>(models available on your ChatGPT plan)</small></span>
+                <div class="key-row">
+                  <select id="chatgpt-model"><option value="">Connect ChatGPT to load models</option></select>
+                  <button type="button" class="mini-btn model-refresh" id="chatgpt-models-refresh" title="Reload models from ChatGPT">↻</button>
+                </div>
+                <small class="model-desc" id="chatgpt-model-desc"></small>
               </label>
             </div>
 
@@ -423,6 +398,10 @@
                 <option value="on">Always on</option>
                 <option value="off">Off</option>
               </select>
+            </label>
+            <label class="switch-row">
+              <span>Show the “Ask AI” pill <small>(Ctrl+J opens the assistant either way)</small></span>
+              <input type="checkbox" id="show-ai-pill" />
             </label>
           </div>
 
@@ -543,6 +522,46 @@
   </div>
 
   <!-- GSAP is bundled locally (CSP allows only 'self'; the app works offline). -->
+
+  <!-- Floating "Ask AI" pill + chat panel (Ctrl+J) -->
+  <div class="ai-pill" id="ai-pill" role="button" tabindex="0"
+       title="Ask AI (Ctrl+J) — drag to move, double-click to put it back">
+    <span class="ai-pill-grip" aria-hidden="true">⋮⋮</span>
+    <span class="ai-pill-ico" aria-hidden="true">✦</span>
+    <span class="ai-pill-label">Ask about your drive</span>
+    <kbd>Ctrl J</kbd>
+    <button type="button" class="ai-pill-hide" id="ai-pill-hide" aria-label="Hide the Ask AI pill"
+            title="Hide — Ctrl+J and the sidebar still open the assistant">✕</button>
+  </div>
+  <div class="ai-panel" id="ai-panel" role="dialog" aria-label="AI assistant" hidden>
+    <div class="ai-panel-head">
+      <span class="ai-panel-title"><span class="ai-pill-ico">✦</span> AI assistant</span>
+      <span class="ai-panel-hint"><kbd>Ctrl J</kbd> to toggle · <kbd>Esc</kbd> to close</span>
+      <button type="button" class="ai-panel-close" id="ai-panel-close" title="Close (Esc)">✕</button>
+    </div>
+    <div class="chat">
+          <div class="chat-log" id="chat-log">
+            <div class="chat-intro">
+              <div class="chat-orb"></div>
+              <h2>Organisation assistant</h2>
+              <p>Ask <span id="assistant-provider-name">the AI</span> how to declutter and structure your drive.
+                 It sees your scan's aggregate stats and largest items — never file contents.</p>
+              <button class="provider-badge" id="assistant-provider" title="Change AI provider in Settings"></button>
+              <div class="chat-suggestions">
+                <button data-prompt="What should I delete first to free up the most space?">What can I delete first?</button>
+                <button data-prompt="Suggest a clean folder structure for organising these files.">Suggest a folder structure</button>
+                <button data-prompt="Which of my largest files look safe to archive or remove?">Review my largest files</button>
+              </div>
+            </div>
+          </div>
+          <form class="chat-input" id="chat-form">
+            <textarea id="chat-text" rows="1" placeholder="Ask about organising your drive…"></textarea>
+            <button type="button" class="ghost-btn" id="chat-clear" title="Start a new conversation">New chat</button>
+            <button type="submit" class="primary-btn" id="chat-send">Send</button>
+          </form>
+        </div>
+  </div>
+
   <script src="../../node_modules/gsap/dist/gsap.min.js"></script>
   <script src="motion.js"></script>
   <script src="graph.js"></script>

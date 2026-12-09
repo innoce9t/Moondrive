@@ -83,6 +83,7 @@ const api = {
     cancelLogin: () => ipcRenderer.invoke('chatgpt:cancelLogin'),
     importCodex: () => ipcRenderer.invoke('chatgpt:importCodex'),
     logout: () => ipcRenderer.invoke('chatgpt:logout'),
+    models: (refresh = false) => ipcRenderer.invoke('chatgpt:models', { refresh }),
   },
 
   organize: {

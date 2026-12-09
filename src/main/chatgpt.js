@@ -28,8 +28,13 @@ const CALLBACK_PORT = 1455;
 const REDIRECT_URI = `http://localhost:${CALLBACK_PORT}/auth/callback`;
 const SCOPE = 'openid profile email offline_access';
 const RESPONSES_URL = 'https://chatgpt.com/backend-api/codex/responses';
+// The models endpoint filters out models newer than the caller's client
+// version, so advertise a high one to get the full list for the account.
+const MODELS_URL = 'https://chatgpt.com/backend-api/codex/models?client_version=99.0.0';
 
-const DEFAULT_MODEL = 'gpt-5';
+// Used only if the account's model list can't be fetched. Old defaults like
+// 'gpt-5' are rejected for ChatGPT accounts, so the live list is preferred.
+const DEFAULT_MODEL = 'gpt-6.2-sol';
 
 // ---------------------------------------------------------------------------
 // Small helpers
@@ -380,6 +385,47 @@ async function generate({ getRecord, saveRecord, model = DEFAULT_MODEL, systemPr
   }
 }
 
+/**
+ * Models this ChatGPT account can use, best first:
+ * [{ slug, name, description }]. Hidden/internal models are left out.
+ */
+async function listModels({ getRecord, saveRecord }) {
+  let record = await ensureFresh(getRecord(), saveRecord);
+  const fetchOnce = async () => {
+    const headers = {
+      Authorization: `Bearer ${record.access_token}`,
+      Accept: 'application/json',
+      originator: 'codex_cli_rs',
+    };
+    if (record.account_id) headers['chatgpt-account-id'] = record.account_id;
+    const res = await request(MODELS_URL, { headers, timeout: 20000 });
+    const text = await readAll(res);
+    return { status: res.statusCode, text };
+  };
+  let r = await fetchOnce();
+  if (r.status === 401) {
+    record = await refresh(record);
+    saveRecord(record);
+    r = await fetchOnce();
+  }
+  if (r.status < 200 || r.status >= 300) throw new Error(`Could not load ChatGPT models (HTTP ${r.status}).`);
+  let json;
+  try {
+    json = JSON.parse(r.text);
+  } catch (e) {
+    throw new Error('ChatGPT returned an unreadable model list.');
+  }
+  const list = Array.isArray(json.models) ? json.models : Array.isArray(json.data) ? json.data : [];
+  return list
+    .filter((m) => (m.slug || m.id) && m.visibility !== 'hide' && m.supported_in_api !== false)
+    .sort((a, b) => (a.priority ?? 999) - (b.priority ?? 999))
+    .map((m) => ({
+      slug: m.slug || m.id,
+      name: m.display_name || m.slug || m.id,
+      description: typeof m.description === 'string' ? m.description.slice(0, 200) : '',
+    }));
+}
+
 function publicStatus(record) {
   if (!record || !record.access_token) return { connected: false };
   return { connected: true, email: record.email || null, plan: record.plan || null };
@@ -390,6 +436,7 @@ module.exports = {
   cancelLogin,
   importCodexAuth,
   generate,
+  listModels,
   publicStatus,
   DEFAULT_MODEL,
 };

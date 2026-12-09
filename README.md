@@ -47,6 +47,8 @@ removal goes to your system Trash, never a hard delete).
     ~5 MB for 440k files, reloads in ~0.5 s). The app reopens your last scan on
     launch, and clicking a folder opens its saved scan instead of rescanning;
     a banner shows how old it is with a one-click **Rescan**.
+  - **Scan queue** — start scans of several folders or drives at once; they run
+    one after another (shown in the sidebar card, removable) and each is saved.
   - **Background scanning** — scans never block the UI. A status card in the
     sidebar shows live progress on every page, so you can keep using the rest
     of the app (or cancel) while a drive is indexed.
@@ -72,7 +74,9 @@ removal goes to your system Trash, never a hard delete).
 - **🤖 AI assistant (ChatGPT or Gemini)** — **sign in with your ChatGPT
   Plus/Pro/Team account** (no API key, no extra billing; replies stream in
   live), import an existing Codex CLI login, or use a Gemini API key. Chat
-  about how to organise your drive. It sees only *aggregate* stats and the *names* of your largest
+  about how to organise your drive from the floating **Ask AI** pill at the
+  bottom of the window (**Ctrl+J** — drag it anywhere, double-click to reset,
+  hide it in Settings). The model list loads from your ChatGPT plan. It sees only *aggregate* stats and the *names* of your largest
   items — **never file contents**.
 - **✨ AI auto-organize (one click)** — the AI proposes a tidy set of subfolders
   and assigns your loose files to them. You get a grouped **preview** with a
@@ -169,7 +173,8 @@ Open **Settings → AI provider** and pick one:
   [Google AI Studio](https://aistudio.google.com/apikey), paste it, pick a
   model, and save.
 
-Then head to **AI assistant** and ask away.
+Then press **Ctrl+J** (or click the **Ask AI** pill) and ask away. With
+ChatGPT, pick a model from the list your plan offers, or leave it on **Auto**.
 
 ### Animations
 

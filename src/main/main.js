@@ -497,6 +497,7 @@ function registerIpc() {
     try {
       const record = await chatgpt.login((url) => shell.openExternal(url));
       store.set('chatgptAuth', record);
+      store.set('chatgptModels', []); // reload for this account
       if (!store.get('aiProvider') || store.get('aiProvider') === 'gemini') store.set('aiProvider', 'chatgpt');
       return { ok: true, ...chatgpt.publicStatus(record), settings: store.getAll() };
     } catch (err) {
@@ -511,13 +512,31 @@ function registerIpc() {
     try {
       const record = chatgpt.importCodexAuth();
       store.set('chatgptAuth', record);
+      store.set('chatgptModels', []); // reload for this account
       store.set('aiProvider', 'chatgpt');
       return { ok: true, ...chatgpt.publicStatus(record), settings: store.getAll() };
     } catch (err) {
       return { ok: false, error: err.message };
     }
   });
+  // Models available to the connected ChatGPT account (cached; refresh on demand).
+  ipcMain.handle('chatgpt:models', async (_e, { refresh: force = false } = {}) => {
+    const cached = store.get('chatgptModels') || [];
+    if (cached.length && !force) return { ok: true, models: cached, cached: true };
+    try {
+      const models = await chatgpt.listModels({
+        getRecord: () => store.get('chatgptAuth'),
+        saveRecord: (r) => store.set('chatgptAuth', r),
+      });
+      if (models.length) store.set('chatgptModels', models);
+      return { ok: true, models };
+    } catch (err) {
+      return { ok: false, error: err.message, models: cached };
+    }
+  });
+
   ipcMain.handle('chatgpt:logout', () => {
+    store.set('chatgptModels', []);
     store.set('chatgptAuth', null);
     if (store.get('aiProvider') === 'chatgpt') store.set('aiProvider', 'gemini');
     return { ok: true, settings: store.getAll() };
@@ -657,13 +676,24 @@ function aiReadyError() {
   return store.get('geminiApiKey') ? null : 'Add your Gemini API key in Settings first.';
 }
 
+/**
+ * The ChatGPT model to use: the user's pick if the account still offers it,
+ * otherwise the account's top model ("Auto"), otherwise a built-in fallback.
+ */
+function resolveChatgptModel() {
+  const pick = store.get('chatgptModel');
+  const models = store.get('chatgptModels') || [];
+  if (pick && (!models.length || models.some((m) => m.slug === pick))) return pick;
+  return models.length ? models[0].slug : chatgpt.DEFAULT_MODEL;
+}
+
 /** Generate text with whichever provider the user selected. */
 function aiGenerate({ systemPrompt, messages, onDelta }) {
   if (aiProvider() === 'chatgpt') {
     return chatgpt.generate({
       getRecord: () => store.get('chatgptAuth'),
       saveRecord: (r) => store.set('chatgptAuth', r),
-      model: store.get('chatgptModel') || chatgpt.DEFAULT_MODEL,
+      model: resolveChatgptModel(),
       systemPrompt,
       messages,
       onDelta,

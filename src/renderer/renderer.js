@@ -207,7 +207,7 @@ async function renderFolderLists() {
     if (withScan) {
       div.querySelector('.fc-name').addEventListener('click', () => openFolder(f));
       div.querySelector('.fc-scan').addEventListener('click', () => {
-        switchView('graph');
+        if (!state.scanning) switchView('graph');
         startScan(f);
       });
     }
@@ -335,8 +335,48 @@ function scheduleLiveRefresh() {
  * as top-level folders finish.
  */
 let scanToken = 0;
+// Folders waiting to be scanned. Scans run one at a time: two scans of
+// the same physical disk in parallel are slower than back-to-back, and the
+// graph shows one folder at a time anyway.
+const scanQueue = [];
+
+function samePath(a, b) {
+  return normPath(a) === normPath(b);
+}
+
+/** Start a scan now, or queue it behind the running one. */
 async function startScan(folderPath) {
-  if (state.scanning) md.scan.cancel(); // the newer scan replaces the running one
+  if (state.scanning) {
+    if (samePath(state.scan && state.scan.root.path, folderPath) || scanQueue.some((p) => samePath(p, folderPath))) {
+      toast(`${basename(folderPath) || folderPath} is already scanning or queued`, 'info');
+      return;
+    }
+    scanQueue.push(folderPath);
+    renderScanQueue();
+    toast(`Queued ${basename(folderPath) || folderPath} — it starts when the current scan finishes`, 'info', 3200);
+    return;
+  }
+  return runScan(folderPath);
+}
+
+function renderScanQueue() {
+  const el = $('#ss-queue');
+  if (!el) return;
+  el.hidden = !scanQueue.length;
+  el.innerHTML = scanQueue.length
+    ? `Next: ${scanQueue
+        .map((p, i) => `<span class="ss-q-item" title="${escapeHtml(p)}">${escapeHtml(basename(p) || p)}<span class="ss-q-x" data-i="${i}" role="button" title="Remove from queue">✕</span></span>`)
+        .join('')}`
+    : '';
+}
+
+function runNextQueued() {
+  const next = scanQueue.shift();
+  renderScanQueue();
+  if (next) runScan(next);
+}
+
+async function runScan(folderPath) {
   const token = ++scanToken;
   $('#empty-state').classList.add('hidden');
   $('#saved-banner').hidden = true;
@@ -376,6 +416,7 @@ async function startScan(folderPath) {
     $('#rescan-btn').disabled = true;
     $('#organize-btn').disabled = true;
     $('#empty-state').classList.remove('hidden');
+    runNextQueued();
     return;
   }
 
@@ -389,6 +430,7 @@ async function startScan(folderPath) {
     'success',
     4200
   );
+  runNextQueued();
 }
 
 /** Load a finished (or saved) scan result into the UI. */
@@ -481,7 +523,10 @@ async function openSavedScan(folderPath, { quiet = false } = {}) {
 /** Folder click: open its saved scan if there is one, otherwise scan it. */
 async function openFolder(folderPath) {
   if (state.scanning) {
-    toast('A scan is running — cancel it first or wait for it to finish', 'info');
+    // Saved results can't be shown while the graph is filling in; queue a scan
+    // only if there's nothing saved to open later.
+    if (savedScanFor(folderPath)) toast('A scan is running — open the saved scan once it finishes, or ↻ to queue a rescan', 'info', 4000);
+    else startScan(folderPath);
     return;
   }
   switchView('graph');
@@ -1079,6 +1124,7 @@ async function chatgptLogin() {
   state.settings = res.settings;
   setProviderUI(state.settings.aiProvider);
   renderChatgptAccount();
+  loadChatgptModels({ refresh: true });
   toast(`Connected to ChatGPT${res.email ? ` as ${res.email}` : ''}`, 'success');
 }
 
@@ -1091,6 +1137,7 @@ async function chatgptImport() {
   state.settings = res.settings;
   setProviderUI('chatgpt');
   renderChatgptAccount();
+  loadChatgptModels({ refresh: true });
   toast('Imported your Codex CLI ChatGPT login', 'success');
 }
 
@@ -1105,14 +1152,66 @@ async function chatgptLogout() {
   state.settings = res.settings;
   setProviderUI(state.settings.aiProvider);
   renderChatgptAccount();
+  loadChatgptModels();
   toast('ChatGPT disconnected', 'info');
+}
+
+/** Fill the ChatGPT model picker with the models the account actually offers. */
+async function loadChatgptModels({ refresh = false } = {}) {
+  const select = $('#chatgpt-model');
+  const btn = $('#chatgpt-models-refresh');
+  if (!state.settings.chatgptConnected) {
+    select.innerHTML = '<option value="">Connect ChatGPT to load models</option>';
+    select.disabled = true;
+    btn.disabled = true;
+    $('#chatgpt-model-desc').textContent = '';
+    return;
+  }
+  select.disabled = false;
+  btn.disabled = true;
+  btn.classList.add('spinning');
+  if (!select.options.length || select.options[0].value === '') {
+    select.innerHTML = '<option value="">Loading models…</option>';
+  }
+  const res = await md.chatgpt.models(refresh);
+  btn.disabled = false;
+  btn.classList.remove('spinning');
+  state.chatgptModels = res.models || [];
+  if (!res.ok && !state.chatgptModels.length) {
+    select.innerHTML = '<option value="">Auto</option>';
+    $('#chatgpt-model-desc').textContent = res.error || 'Could not load models.';
+    return;
+  }
+  const saved = state.settings.chatgptModel || '';
+  const top = state.chatgptModels[0];
+  select.innerHTML =
+    `<option value="">Auto — ${escapeHtml(top ? top.name : 'best available')}</option>` +
+    state.chatgptModels.map((m) => `<option value="${escapeHtml(m.slug)}">${escapeHtml(m.name)}</option>`).join('');
+  // A saved model the account no longer offers falls back to Auto.
+  const stillOffered = state.chatgptModels.some((m) => m.slug === saved);
+  select.value = stillOffered ? saved : '';
+  describeChatgptModel();
+  if (refresh) toast(`Loaded ${state.chatgptModels.length} ChatGPT models`, 'success', 1800);
+  if (saved && !stillOffered) {
+    toast(`“${saved}” isn't available on your plan — using Auto`, 'info', 4500);
+    state.settings = await md.settings.set('chatgptModel', '');
+  }
+}
+
+function describeChatgptModel() {
+  const slug = $('#chatgpt-model').value;
+  const models = state.chatgptModels || [];
+  const m = slug ? models.find((x) => x.slug === slug) : models[0];
+  $('#chatgpt-model-desc').textContent = m
+    ? `${slug ? '' : 'Auto uses the top model for your plan. '}${m.description || ''}`.trim()
+    : '';
 }
 
 function hydrateSettings() {
   const s = state.settings;
   setProviderUI(s.aiProvider === 'chatgpt' ? 'chatgpt' : 'gemini');
-  $('#chatgpt-model').value = s.chatgptModel || 'gpt-5';
   renderChatgptAccount();
+  loadChatgptModels();
   $('#fast-windows-scan').checked = s.fastWindowsScan !== false;
   $('#motion-pref').value = ['on', 'off'].includes(s.motionPreference) ? s.motionPreference : 'system';
   const sysReduce = motion() && motion().systemReduce;
@@ -1144,7 +1243,7 @@ function hydrateSettings() {
 
 async function saveAiSettings() {
   await md.settings.set('aiProvider', state.pendingProvider || 'gemini');
-  await md.settings.set('chatgptModel', $('#chatgpt-model').value.trim() || 'gpt-5');
+  await md.settings.set('chatgptModel', $('#chatgpt-model').value); // '' = Auto
   await md.settings.set('geminiApiKey', $('#gemini-key').value.trim());
   state.settings = await md.settings.set('geminiModel', $('#gemini-model').value);
   renderProviderBadge();
@@ -1988,6 +2087,134 @@ function closeOrganize() {
 // ------------------------------------------------------------
 // View switching
 // ------------------------------------------------------------
+// ---- Floating "Ask AI" pill + panel -----------------------------------------
+const PILL_POS_KEY = 'moondrive-ai-pill-pos';
+const PILL_HIDDEN_KEY = 'moondrive-ai-pill-hidden';
+
+function pillPos() {
+  try {
+    const p = JSON.parse(localStorage.getItem(PILL_POS_KEY) || 'null');
+    return p && typeof p.x === 'number' && typeof p.y === 'number' ? p : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+/** Place the pill at its saved spot (stored as viewport fractions), clamped on-screen. */
+function placePill() {
+  const pill = $('#ai-pill');
+  const pos = pillPos();
+  if (!pos) {
+    pill.classList.remove('moved');
+    pill.style.left = pill.style.top = pill.style.bottom = '';
+    return;
+  }
+  const r = pill.getBoundingClientRect();
+  const w = r.width || 240;
+  const h = r.height || 42;
+  const x = Math.min(Math.max(pos.x * innerWidth, w / 2 + 8), innerWidth - w / 2 - 8);
+  const y = Math.min(Math.max(pos.y * innerHeight, h / 2 + 60), innerHeight - h / 2 - 8);
+  pill.classList.add('moved');
+  pill.style.left = `${x}px`;
+  pill.style.top = `${y}px`;
+  pill.style.bottom = 'auto';
+}
+
+function setPillVisible(show) {
+  localStorage.setItem(PILL_HIDDEN_KEY, show ? '0' : '1');
+  syncPill();
+  const box = $('#show-ai-pill');
+  if (box) box.checked = show;
+}
+
+function syncPill() {
+  const hiddenByUser = localStorage.getItem(PILL_HIDDEN_KEY) === '1';
+  $('#ai-pill').hidden = hiddenByUser || !$('#ai-panel').hidden;
+}
+
+/** Open/close the floating assistant. Anchors the panel to the pill's position. */
+function toggleAiPanel(force) {
+  const panel = $('#ai-panel');
+  const open = typeof force === 'boolean' ? force : panel.hidden;
+  if (open === !panel.hidden) {
+    if (open) $('#chat-text').focus();
+    return;
+  }
+  if (open) {
+    const pill = $('#ai-pill');
+    const r = pill.hidden ? null : pill.getBoundingClientRect();
+    panel.hidden = false;
+    const pw = panel.offsetWidth;
+    const ph = panel.offsetHeight;
+    const cx = r ? r.left + r.width / 2 : innerWidth / 2;
+    const left = Math.min(Math.max(cx - pw / 2, 12), innerWidth - pw - 12);
+    // Prefer opening upwards from the pill; drop below it if there's no room.
+    let top = r ? r.bottom - ph : innerHeight - ph - 22;
+    if (r && top < 64) top = Math.min(r.top, innerHeight - ph - 12);
+    panel.style.left = `${left}px`;
+    panel.style.top = `${Math.max(64, top)}px`;
+    renderProviderBadge();
+    if (motion()) motion().pop(panel, { from: 'bottom' });
+    setTimeout(() => $('#chat-text').focus(), 30);
+  } else {
+    panel.hidden = true;
+  }
+  $$('.nav-item[data-opens="ai-panel"]').forEach((b) => b.classList.toggle('active', open));
+  syncPill();
+}
+
+function bindAiPill() {
+  const pill = $('#ai-pill');
+  let drag = null;
+  pill.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || e.target.closest('#ai-pill-hide')) return;
+    const r = pill.getBoundingClientRect();
+    drag = { sx: e.clientX, sy: e.clientY, dx: e.clientX - (r.left + r.width / 2), dy: e.clientY - (r.top + r.height / 2), moved: false };
+    pill.setPointerCapture(e.pointerId);
+  });
+  pill.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    if (!drag.moved && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 5) return;
+    drag.moved = true;
+    pill.classList.add('dragging');
+    localStorage.setItem(PILL_POS_KEY, JSON.stringify({ x: (e.clientX - drag.dx) / innerWidth, y: (e.clientY - drag.dy) / innerHeight }));
+    placePill();
+  });
+  const end = () => {
+    if (!drag) return;
+    const wasDrag = drag.moved;
+    drag = null;
+    pill.classList.remove('dragging');
+    if (!wasDrag) toggleAiPanel(true);
+  };
+  pill.addEventListener('pointerup', end);
+  pill.addEventListener('pointercancel', () => {
+    drag = null;
+    pill.classList.remove('dragging');
+  });
+  pill.addEventListener('dblclick', () => {
+    localStorage.removeItem(PILL_POS_KEY);
+    placePill();
+  });
+  pill.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      toggleAiPanel(true);
+    }
+  });
+  $('#ai-pill-hide').addEventListener('click', (e) => {
+    e.stopPropagation();
+    setPillVisible(false);
+    toast('Pill hidden — Ctrl+J still opens the assistant (show it again in Settings → Appearance)', 'info', 4200);
+  });
+  $('#ai-panel-close').addEventListener('click', () => toggleAiPanel(false));
+  $('#show-ai-pill').checked = localStorage.getItem(PILL_HIDDEN_KEY) !== '1';
+  $('#show-ai-pill').addEventListener('change', (e) => setPillVisible(e.target.checked));
+  window.addEventListener('resize', placePill);
+  placePill();
+  syncPill();
+}
+
 function switchView(view) {
   $$('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
   const prev = $('.view.active');
@@ -2021,7 +2248,10 @@ function switchView(view) {
 // Bind UI
 // ------------------------------------------------------------
 function bindUI() {
-  $$('.nav-item').forEach((b) => b.addEventListener('click', () => switchView(b.dataset.view)));
+  $$('.nav-item').forEach((b) =>
+    b.addEventListener('click', () => (b.dataset.opens === 'ai-panel' ? toggleAiPanel() : switchView(b.dataset.view)))
+  );
+  bindAiPill();
 
   $('#add-folder-btn').addEventListener('click', pickFolder);
   $('#add-root-btn').addEventListener('click', grantRoot);
@@ -2037,7 +2267,13 @@ function bindUI() {
   $('#scan-cancel').addEventListener('click', () => md.scan.cancel());
   $('#scan-status').addEventListener('click', (e) => {
     if (e.target.closest('#ss-cancel')) {
-      md.scan.cancel();
+      md.scan.cancel(); // the next queued scan (if any) starts afterwards
+      return;
+    }
+    const x = e.target.closest('.ss-q-x');
+    if (x) {
+      scanQueue.splice(Number(x.dataset.i), 1);
+      renderScanQueue();
       return;
     }
     switchView('graph');
@@ -2123,6 +2359,8 @@ function bindUI() {
   $('#chatgpt-cancel').addEventListener('click', () => md.chatgpt.cancelLogin());
   $('#chatgpt-import').addEventListener('click', chatgptImport);
   $('#chatgpt-logout').addEventListener('click', chatgptLogout);
+  $('#chatgpt-model').addEventListener('change', describeChatgptModel);
+  $('#chatgpt-models-refresh').addEventListener('click', () => loadChatgptModels({ refresh: true }));
   $('#motion-pref').addEventListener('change', async (e) => {
     state.settings = await md.settings.set('motionPreference', e.target.value);
     if (motion()) {
@@ -2174,9 +2412,14 @@ function bindUI() {
 
   // keyboard shortcuts
   const views = ['graph', 'treemap', 'largest', 'history', 'duplicates', 'junk', 'assistant', 'updates', 'startup'];
+  const openView = (v) => (v === 'assistant' ? toggleAiPanel(true) : switchView(v));
   document.addEventListener('keydown', (e) => {
     const modalOpen = !$('#modal-backdrop').hidden || !$('#prompt-backdrop').hidden || !$('#organize-backdrop').hidden;
     if (e.key === 'Escape') {
+      if (!$('#ai-panel').hidden && modalOpen === false) {
+        toggleAiPanel(false);
+        return;
+      }
       if (!$('#modal-backdrop').hidden) $('#modal-cancel').click();
       else if (!$('#prompt-backdrop').hidden) $('#prompt-cancel').click();
       else if (!$('#organize-backdrop').hidden) closeOrganize();
@@ -2185,9 +2428,14 @@ function bindUI() {
     }
     if (modalOpen) return;
     const mod = e.ctrlKey || e.metaKey;
+    if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'j') {
+      e.preventDefault();
+      toggleAiPanel();
+      return;
+    }
     if (mod && /^[1-9]$/.test(e.key)) {
       e.preventDefault();
-      switchView(views[Number(e.key) - 1]);
+      openView(views[Number(e.key) - 1]);
     } else if (mod && e.key === ',') {
       e.preventDefault();
       switchView('settings');

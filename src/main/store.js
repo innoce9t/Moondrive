@@ -16,7 +16,8 @@ class Store {
       aiProvider: 'gemini', // 'gemini' | 'chatgpt'
       geminiApiKey: '',
       geminiModel: 'gemini-flash-latest',
-      chatgptModel: 'gpt-5',
+      chatgptModel: '', // '' = auto (the account's top model)
+      chatgptModels: [], // cached [{slug, name, description}] for the connected account
       chatgptAuth: null, // OAuth tokens for "Sign in with ChatGPT" (never sent to the renderer)
       fastWindowsScan: true, // native directory enumeration on Windows
       motionPreference: 'system', // 'system' | 'on' | 'off' (UI animations)
