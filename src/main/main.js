@@ -247,6 +247,12 @@ function registerIpc() {
         dirs: result.stats.dirs,
         totalSize: result.stats.totalSize,
         byCategory: result.stats.byCategory,
+        // Largest top-level items, so the history can show what changed.
+        top: (result.root.children || [])
+          .filter((c) => c && c.size > 0)
+          .sort((a, b) => b.size - a.size)
+          .slice(0, 40)
+          .map((c) => [c.name, c.size, c.type === 'dir' ? 1 : 0]),
       });
       if (!result.cancelled) startDriveWatch(folderPath);
       return { ok: true, ...serializeScan(result) };

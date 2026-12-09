@@ -101,8 +101,9 @@ class Store {
   addScanHistory(record) {
     this.data.scanHistory = this.data.scanHistory || [];
     this.data.scanHistory.unshift(record);
-    if (this.data.scanHistory.length > 50) {
-      this.data.scanHistory = this.data.scanHistory.slice(0, 50);
+    // Grouped per folder in the UI, so keep a longer timeline.
+    if (this.data.scanHistory.length > 150) {
+      this.data.scanHistory = this.data.scanHistory.slice(0, 150);
     }
     this._save();
     return this.data.scanHistory;

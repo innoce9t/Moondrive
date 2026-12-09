@@ -1638,62 +1638,190 @@ async function loadHistory() {
   animateRows('history');
 }
 
+/**
+ * Scan history grouped by folder: one card per folder/drive with its trend,
+ * expanding into a timeline of scans. Each scan row can open a breakdown of
+ * what changed since the scan before it (by file type and top-level folder).
+ */
 function renderHistory() {
   const entries = (state.history || []).slice().sort((a, b) => b.timestamp - a.timestamp);
   const list = $('#history-list');
   list.innerHTML = '';
+  state.histOpen = state.histOpen || new Set();
+
+  const groups = new Map();
+  for (const e of entries) {
+    const key = normPath(e.path);
+    if (!groups.has(key)) groups.set(key, { key, path: e.path, scans: [] });
+    groups.get(key).scans.push(e); // newest first
+  }
   $('#history-summary').textContent = entries.length
-    ? `${entries.length} scan${entries.length === 1 ? '' : 's'} recorded`
+    ? `${entries.length} scan${entries.length === 1 ? '' : 's'} of ${groups.size} folder${groups.size === 1 ? '' : 's'} · click a folder to see its timeline`
     : 'No scans recorded yet. Scan a folder to start tracking its size over time.';
 
-  entries.forEach((entry) => {
-    // chronological series for this path, to draw a trend + delta
-    const series = entries
-      .filter((e) => e.path === entry.path)
-      .sort((a, b) => a.timestamp - b.timestamp);
-    const idx = series.findIndex((e) => e.timestamp === entry.timestamp);
-    const prev = idx > 0 ? series[idx - 1] : null;
-    const delta = prev ? entry.totalSize - prev.totalSize : 0;
-
+  for (const g of groups.values()) {
+    const latest = g.scans[0];
+    const first = g.scans[g.scans.length - 1];
+    const prev = g.scans[1] || null;
+    const open = state.histOpen.has(g.key);
     const card = document.createElement('div');
-    card.className = 'history-card';
+    card.className = `history-group${open ? ' open' : ''}`;
 
-    const deltaClass = !prev ? 'same' : delta > 0 ? 'up' : delta < 0 ? 'down' : 'same';
-    const deltaText = !prev
-      ? 'first scan'
-      : delta === 0
-      ? 'no change'
-      : `${delta > 0 ? '▲' : '▼'} ${formatBytes(Math.abs(delta))}`;
-
+    const sinceFirst = latest.totalSize - first.totalSize;
+    const vsPrev = prev ? latest.totalSize - prev.totalSize : null;
     card.innerHTML = `
-      <div class="history-spark">${sparklineSVG(series.map((s) => s.totalSize))}</div>
-      <div class="history-main">
-        <div class="history-path" title="${escapeHtml(entry.path)}">${escapeHtml(basename(entry.path) || entry.path)}</div>
-        <div class="history-sub">${escapeHtml(entry.path)}</div>
-        <div class="history-sub">${new Date(entry.timestamp).toLocaleString()} · ${formatNumber(entry.files)} files · ${formatNumber(entry.dirs)} folders</div>
+      <div class="hg-head" role="button" tabindex="0" aria-expanded="${open}">
+        <span class="hg-chev">›</span>
+        <div class="history-spark">${sparklineSVG(g.scans.slice().reverse().map((s) => s.totalSize))}</div>
+        <div class="history-main">
+          <div class="history-path" title="${escapeHtml(g.path)}">${escapeHtml(basename(g.path) || g.path)}
+            <span class="hg-count">${g.scans.length} scan${g.scans.length === 1 ? '' : 's'}</span></div>
+          <div class="history-sub">${escapeHtml(g.path)}</div>
+          <div class="history-sub">Last scanned ${timeAgo(latest.timestamp)} · ${formatNumber(latest.files)} files · ${formatNumber(latest.dirs)} folders</div>
+        </div>
+        <div class="history-size">
+          <div class="hs-big">${formatBytes(latest.totalSize)}</div>
+          ${deltaHTML(vsPrev, 'since last scan')}
+          ${g.scans.length > 2 ? `<div class="hg-total">${deltaText(sinceFirst)} since ${new Date(first.timestamp).toLocaleDateString()}</div>` : ''}
+        </div>
+        <div class="history-actions">
+          ${savedScanFor(g.path) ? '<button class="ghost-btn hist-open" title="Open the saved results without rescanning">Open</button>' : ''}
+          <button class="ghost-btn hist-rescan">Rescan</button>
+        </div>
       </div>
-      <div class="history-size">
-        <div class="hs-big">${formatBytes(entry.totalSize)}</div>
-        <div class="history-delta ${deltaClass}">${deltaText}</div>
-      </div>
-      <div class="history-actions">
-        ${savedScanFor(entry.path) ? '<button class="ghost-btn hist-open" title="Open the saved results without rescanning">Open</button>' : ''}
-        <button class="ghost-btn hist-rescan">Rescan</button>
-      </div>`;
+      <div class="hg-body">${open ? timelineHTML(g) : ''}</div>`;
+
+    const head = card.querySelector('.hg-head');
+    const toggle = () => {
+      const isOpen = card.classList.toggle('open');
+      head.setAttribute('aria-expanded', isOpen);
+      if (isOpen) {
+        state.histOpen.add(g.key);
+        card.querySelector('.hg-body').innerHTML = timelineHTML(g);
+        if (motion()) motion().rows(card.querySelectorAll('.hg-row'), { max: 12 });
+      } else state.histOpen.delete(g.key);
+    };
+    head.addEventListener('click', (e) => {
+      if (!e.target.closest('button')) toggle();
+    });
+    head.addEventListener('keydown', (e) => {
+      if ((e.key === 'Enter' || e.key === ' ') && !e.target.closest('button')) {
+        e.preventDefault();
+        toggle();
+      }
+    });
+    card.querySelector('.hg-body').addEventListener('click', (e) => {
+      const row = e.target.closest('.hg-row');
+      if (row && row.dataset.diff === '1') row.classList.toggle('show-diff');
+    });
     const openBtn = card.querySelector('.hist-open');
     if (openBtn) {
       openBtn.addEventListener('click', async () => {
         if (state.scanning) return toast('A scan is running — wait for it to finish', 'info');
         switchView('graph');
-        await openSavedScan(entry.path);
+        await openSavedScan(g.path);
       });
     }
     card.querySelector('.hist-rescan').addEventListener('click', () => {
-      switchView('graph');
-      startScan(entry.path);
+      if (!state.scanning) switchView('graph');
+      startScan(g.path);
     });
     list.appendChild(card);
+  }
+}
+
+function deltaText(d) {
+  if (!d) return 'no change';
+  return `${d > 0 ? '▲' : '▼'} ${formatBytes(Math.abs(d))}`;
+}
+
+function deltaHTML(d, label) {
+  if (d === null || d === undefined) return '<div class="history-delta same">first scan</div>';
+  const cls = d > 0 ? 'up' : d < 0 ? 'down' : 'same';
+  return `<div class="history-delta ${cls}" title="${label}">${deltaText(d)}</div>`;
+}
+
+function countDelta(d) {
+  if (!d) return '';
+  return ` <span class="hg-cd ${d > 0 ? 'up' : 'down'}">${d > 0 ? '+' : '−'}${formatNumber(Math.abs(d))}</span>`;
+}
+
+/** The expanded timeline: one row per scan, newest first, each vs the one before. */
+function timelineHTML(g) {
+  const rows = g.scans.map((s, i) => {
+    const prev = g.scans[i + 1] || null;
+    const d = prev ? s.totalSize - prev.totalSize : null;
+    const changes = prev ? scanChanges(prev, s) : null;
+    const hasDiff = !!(changes && (changes.cats.length || changes.top.length));
+    const when = new Date(s.timestamp);
+    return `
+      <div class="hg-row${hasDiff ? ' has-diff' : ''}" data-diff="${hasDiff ? 1 : 0}">
+        <div class="hg-dot ${d > 0 ? 'up' : d < 0 ? 'down' : ''}"></div>
+        <div class="hg-when">
+          <div>${when.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })} · ${when.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</div>
+          <small>${timeAgo(s.timestamp)}${i === 0 ? ' · latest' : ''}</small>
+        </div>
+        <div class="hg-stat">${formatNumber(s.files)} files${prev ? countDelta(s.files - prev.files) : ''}</div>
+        <div class="hg-stat">${formatNumber(s.dirs)} folders${prev ? countDelta(s.dirs - prev.dirs) : ''}</div>
+        <div class="hg-size"><b>${formatBytes(s.totalSize)}</b>${deltaHTML(d, 'vs the scan before')}</div>
+        <div class="hg-more">${hasDiff ? 'What changed ▾' : prev ? '' : 'first scan'}</div>
+        ${hasDiff ? `<div class="hg-diff">${changesHTML(changes)}</div>` : ''}
+      </div>`;
   });
+  return `<div class="hg-timeline">${rows.join('')}</div>`;
+}
+
+/** Differences between two scans of the same folder. */
+function scanChanges(a, b) {
+  const MIN = 1024 * 1024; // ignore sub-MB noise
+  const cats = [];
+  const keys = new Set([...Object.keys(a.byCategory || {}), ...Object.keys(b.byCategory || {})]);
+  for (const k of keys) {
+    const sa = ((a.byCategory || {})[k] || {}).size || 0;
+    const sb = ((b.byCategory || {})[k] || {}).size || 0;
+    const ca = ((a.byCategory || {})[k] || {}).count || 0;
+    const cb = ((b.byCategory || {})[k] || {}).count || 0;
+    if (Math.abs(sb - sa) >= MIN || cb !== ca) cats.push({ name: k, d: sb - sa, dc: cb - ca });
+  }
+  cats.sort((x, y) => Math.abs(y.d) - Math.abs(x.d));
+
+  const top = [];
+  if (a.top && b.top) {
+    const ma = new Map(a.top.map(([n, s]) => [n, s]));
+    const mb = new Map(b.top.map(([n, s]) => [n, s]));
+    // Only compare items present in both lists, or clearly new/removed large ones.
+    const minA = a.top.length ? a.top[a.top.length - 1][1] : 0;
+    const minB = b.top.length ? b.top[b.top.length - 1][1] : 0;
+    for (const [n, sb] of mb) {
+      if (ma.has(n)) {
+        const d = sb - ma.get(n);
+        if (Math.abs(d) >= MIN) top.push({ name: n, d });
+      } else if (sb > minA) top.push({ name: n, d: sb, tag: 'new' });
+    }
+    for (const [n, sa] of ma) if (!mb.has(n) && sa > minB) top.push({ name: n, d: -sa, tag: 'gone' });
+    top.sort((x, y) => Math.abs(y.d) - Math.abs(x.d));
+  }
+  return { cats: cats.slice(0, 8), top: top.slice(0, 8) };
+}
+
+function changesHTML(c) {
+  const chip = (label, d, extra = '') =>
+    `<span class="hg-chip ${d > 0 ? 'up' : d < 0 ? 'down' : ''}">${label}<b>${d ? deltaText(d) : '±0'}</b>${extra}</span>`;
+  const cats = c.cats
+    .map((x) =>
+      chip(
+        `<i class="hg-cat" style="background:var(--c-${escapeHtml(x.name)}, var(--c-other))"></i>${escapeHtml(x.name)}`,
+        x.d,
+        x.dc ? `<small>${x.dc > 0 ? '+' : '−'}${formatNumber(Math.abs(x.dc))} files</small>` : ''
+      )
+    )
+    .join('');
+  const top = c.top
+    .map((x) => chip(`${escapeHtml(x.name)}${x.tag ? ` <em>${x.tag}</em>` : ''}`, x.d))
+    .join('');
+  return `
+    ${cats ? `<div class="hg-diff-row"><span class="hg-diff-label">By type</span>${cats}</div>` : ''}
+    ${top ? `<div class="hg-diff-row"><span class="hg-diff-label">Top folders</span>${top}</div>` : ''}`;
 }
 
 /** Tiny inline SVG sparkline of totalSize over time. */
