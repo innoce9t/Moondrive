@@ -111,6 +111,13 @@ const api = {
     available: () => ipcRenderer.invoke('winget:available'),
     list: () => ipcRenderer.invoke('winget:list'),
     upgrade: (ids) => ipcRenderer.invoke('winget:upgrade', ids),
+    cancel: (id) => ipcRenderer.invoke('winget:cancel', id),
+    cancelAll: () => ipcRenderer.invoke('winget:cancelAll'),
+    onStatus: (cb) => {
+      const listener = (_e, data) => cb(data);
+      ipcRenderer.on('winget:status', listener);
+      return () => ipcRenderer.removeListener('winget:status', listener);
+    },
     onProgress: (cb) => {
       const listener = (_e, data) => cb(data);
       ipcRenderer.on('winget:progress', listener);

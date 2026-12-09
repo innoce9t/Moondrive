@@ -1068,12 +1068,20 @@ env = { ELECTRON_RUN_AS_NODE = "1" }`;
   ipcMain.handle('winget:available', () => systemTools.wingetAvailable());
   ipcMain.handle('winget:list', () => systemTools.wingetListUpgrades());
   ipcMain.handle('winget:upgrade', (_e, ids) =>
-    systemTools.wingetUpgrade(ids, (id, line) => {
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('winget:progress', { id, line });
+    systemTools.wingetUpgrade(
+      ids,
+      (id, line) => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('winget:progress', { id, line });
+        }
+      },
+      (status) => {
+        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('winget:status', status);
       }
-    })
+    )
   );
+  ipcMain.handle('winget:cancel', (_e, id) => systemTools.wingetCancel(String(id)));
+  ipcMain.handle('winget:cancelAll', () => systemTools.wingetCancelAll());
 
   // --- Startup apps -------------------------------------------------------
   ipcMain.handle('startup:list', () => systemTools.listStartupApps());

@@ -156,47 +156,144 @@ async function wingetListUpgrades() {
 }
 
 /**
- * Upgrade a list of package ids sequentially, streaming console lines through
- * onLine(id, text). Returns a per-package result summary.
+ * Turn a winget console line into a phase and (when shown) a download percentage.
+ * winget prints progress like "  ████▒▒▒  12.0 MB / 40.0 MB" or "  52%".
  */
-async function wingetUpgrade(ids, onLine) {
+function wingetPhase(line) {
+  const l = line.toLowerCase();
+  const unit = { b: 1, kb: 1e3, mb: 1e6, gb: 1e9 };
+  const m = line.match(/([\d.]+)\s*(KB|MB|GB|B)\s*\/\s*([\d.]+)\s*(KB|MB|GB|B)/i);
+  if (m) {
+    const done = parseFloat(m[1]) * unit[m[2].toLowerCase()];
+    const total = parseFloat(m[3]) * unit[m[4].toLowerCase()];
+    return { phase: 'downloading', pct: total ? Math.min(100, Math.round((done / total) * 100)) : null };
+  }
+  const p = line.match(/^\s*[█▒\s]*\s(\d{1,3})%\s*$/);
+  if (p) return { pct: Math.min(100, Number(p[1])) };
+  if (l.startsWith('downloading')) return { phase: 'downloading', pct: 0 };
+  if (l.includes('verified installer hash')) return { phase: 'verifying' };
+  if (l.includes('starting package install')) return { phase: 'installing', pct: null };
+  if (l.includes('request to run as administrator')) return { phase: 'waiting for admin', pct: null };
+  if (l.includes('successfully installed')) return { phase: 'finishing', pct: 100 };
+  return null;
+}
+
+// The running upgrade queue (one at a time, like winget itself).
+let upgradeJob = null;
+
+/** Kill a process and everything it started (winget → installer). */
+function killTree(child) {
+  if (!child || child.exitCode !== null) return;
+  try {
+    if (IS_WIN) spawn('taskkill', ['/pid', String(child.pid), '/t', '/f'], { windowsHide: true });
+    else child.kill('SIGTERM');
+  } catch (e) {
+    /* already gone */
+  }
+}
+
+/**
+ * Upgrade a list of package ids one after another, streaming console lines
+ * through onLine(id, text) and state changes through onStatus({ id, status,
+ * phase, pct, index, total }). status: queued | running | done | failed |
+ * skipped | stopped. Returns a per-package result summary.
+ * Use wingetCancel(id) / wingetCancelAll() while it runs.
+ */
+async function wingetUpgrade(ids, onLine, onStatus = () => {}) {
   const avail = await wingetAvailable();
   if (!avail.supported) return { supported: false, reason: avail.reason, results: [] };
+  if (upgradeJob) return { supported: true, busy: true, results: [] };
 
+  const job = (upgradeJob = { skip: new Set(), stopAll: false, current: null, child: null });
   const results = [];
-  for (const id of ids) {
-    const result = await new Promise((resolve) => {
-      const child = spawn(
-        'winget',
-        [
-          'upgrade',
-          '--id', id,
-          '--exact',
-          '--silent',
-          '--accept-package-agreements',
-          '--accept-source-agreements',
-          '--disable-interactivity',
-        ],
-        { windowsHide: true }
-      );
-      let buf = '';
-      const push = (chunk) => {
-        buf += chunk.toString();
-        const parts = buf.split(/\r?\n/);
-        buf = parts.pop();
-        for (const line of parts) {
-          const clean = stripAnsi(line.split('\r').pop());
-          if (clean && clean.trim()) onLine && onLine(id, clean);
-        }
-      };
-      child.stdout.on('data', push);
-      child.stderr.on('data', push);
-      child.on('error', (e) => resolve({ id, ok: false, error: e.message }));
-      child.on('close', (code) => resolve({ id, ok: code === 0, code }));
-    });
-    results.push(result);
+  ids.forEach((id, i) => onStatus({ id, status: 'queued', index: i, total: ids.length }));
+  try {
+    for (let i = 0; i < ids.length; i++) {
+      const id = ids[i];
+      if (job.stopAll || job.skip.has(id)) {
+        const status = job.stopAll ? 'stopped' : 'skipped';
+        results.push({ id, ok: false, status });
+        onStatus({ id, status, index: i, total: ids.length });
+        continue;
+      }
+      job.current = id;
+      onStatus({ id, status: 'running', phase: 'starting', pct: null, index: i, total: ids.length });
+      const result = await new Promise((resolve) => {
+        const child = spawn(
+          'winget',
+          [
+            'upgrade',
+            '--id', id,
+            '--exact',
+            '--silent',
+            '--accept-package-agreements',
+            '--accept-source-agreements',
+            '--disable-interactivity',
+          ],
+          { windowsHide: true }
+        );
+        job.child = child;
+        let buf = '';
+        let last = { phase: 'starting', pct: null };
+        const push = (chunk) => {
+          buf += chunk.toString();
+          const parts = buf.split(/\r?\n/);
+          buf = parts.pop();
+          // Progress bars redraw with \r and no newline — look at the tail too.
+          const tail = stripAnsi(buf.split('\r').pop());
+          for (const raw of parts.concat(tail ? [tail] : [])) {
+            const segs = raw.split('\r').map(stripAnsi).filter((x) => x && x.trim());
+            if (!segs.length) continue;
+            const ph = wingetPhase(segs[segs.length - 1]);
+            if (ph) {
+              const next = { phase: ph.phase || last.phase, pct: ph.pct !== undefined ? ph.pct : last.pct };
+              if (next.phase !== last.phase || next.pct !== last.pct) {
+                last = next;
+                onStatus({ id, status: 'running', ...next, index: i, total: ids.length });
+              }
+            }
+          }
+          for (const line of parts) {
+            const clean = stripAnsi(line.split('\r').pop());
+            if (clean && clean.trim() && !/^[\s█▒\-\\|/]*$/.test(clean) && !/^\s*[█▒]/.test(clean)) onLine && onLine(id, clean);
+          }
+        };
+        child.stdout.on('data', push);
+        child.stderr.on('data', push);
+        child.on('error', (e) => resolve({ id, ok: false, error: e.message }));
+        child.on('close', (code) => resolve({ id, ok: code === 0, code }));
+      });
+      job.child = null;
+      job.current = null;
+      if (job.skip.has(id) || job.stopAll) {
+        result.ok = false;
+        result.status = 'stopped';
+      } else {
+        result.status = result.ok ? 'done' : 'failed';
+      }
+      results.push(result);
+      onStatus({ id, status: result.status, code: result.code, index: i, total: ids.length });
+    }
+  } finally {
+    upgradeJob = null;
   }
-  return { supported: true, results };
+  return { supported: true, results, stopped: job.stopAll };
+}
+
+/** Skip a queued upgrade, or stop it if it is the one running. */
+function wingetCancel(id) {
+  if (!upgradeJob) return { ok: false };
+  upgradeJob.skip.add(id);
+  if (upgradeJob.current === id) killTree(upgradeJob.child);
+  return { ok: true, running: upgradeJob.current === id };
+}
+
+/** Stop the running upgrade and skip everything still queued. */
+function wingetCancelAll() {
+  if (!upgradeJob) return { ok: false };
+  upgradeJob.stopAll = true;
+  killTree(upgradeJob.child);
+  return { ok: true };
 }
 
 // ------------------------------------------------------------
@@ -427,6 +524,9 @@ module.exports = {
   wingetAvailable,
   wingetListUpgrades,
   wingetUpgrade,
+  wingetCancel,
+  wingetCancelAll,
+  wingetPhase, // exported for testing
   parseWingetUpgrade, // exported for testing
   parsePsJson, // exported for testing
   stripAnsi, // exported for testing

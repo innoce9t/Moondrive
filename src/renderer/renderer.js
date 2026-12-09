@@ -1459,35 +1459,150 @@ function updateUpdatesSelection() {
   $('#updates-upgrade-selected').textContent = checked.length ? `Upgrade ${checked.length} selected` : 'Upgrade selected';
 }
 
+const upg = { running: false, total: 0, finished: 0, current: null, statuses: new Map() };
+
 async function runUpgrade(ids) {
-  if (!ids.length) return;
+  if (!ids.length || upg.running) return;
+  // Run in the order shown in the table.
+  const order = $$('#updates-table tr[data-id]').map((tr) => tr.dataset.id);
+  ids = ids.slice().sort((x, y) => order.indexOf(x) - order.indexOf(y));
   const consoleEl = $('#updates-console');
   consoleEl.hidden = false;
   consoleEl.textContent = '';
-  ids.forEach((id) => setUpdateStatus(id, '<span class="badge-upgrading">upgrading…</span>'));
-  $('#updates-upgrade-all').disabled = true;
-  $('#updates-upgrade-selected').disabled = true;
-  $('#check-updates').disabled = true;
+  Object.assign(upg, { running: true, total: ids.length, finished: 0, current: null, statuses: new Map() });
+  setUpgradeRunningUI(true);
 
   const res = await md.winget.upgrade(ids);
-  $('#check-updates').disabled = false;
+  upg.running = false;
+  upg.current = null;
+  setUpgradeRunningUI(false);
 
   if (!res.supported) {
     toast(res.reason || 'winget unavailable', 'error');
     return;
   }
-  let ok = 0;
-  res.results.forEach((r) => {
-    if (r.ok) {
-      ok++;
-      setUpdateStatus(r.id, '<span class="badge-done">✓ updated</span>');
-    } else {
-      setUpdateStatus(r.id, `<span class="badge-fail">failed${r.code ? ' (' + r.code + ')' : ''}</span>`);
-    }
-  });
-  toast(`Upgraded ${ok}/${res.results.length} app${res.results.length === 1 ? '' : 's'}`, ok ? 'success' : 'error');
+  if (res.busy) {
+    toast('Upgrades are already running.', 'error');
+    return;
+  }
+  const count = (s) => res.results.filter((x) => x.status === s).length;
+  const ok = count('done');
+  const failed = count('failed');
+  const skipped = count('skipped') + count('stopped');
+  const parts = [`Updated ${ok} of ${res.results.length}`];
+  if (failed) parts.push(`${failed} failed`);
+  if (skipped) parts.push(`${skipped} skipped or stopped`);
+  toast(parts.join(' · '), ok && !failed ? 'success' : failed ? 'error' : 'info');
+  $('#updates-summary').textContent = parts.join(' · ');
   // Refresh the list after a short delay so completed items drop off.
-  setTimeout(checkUpdates, 1200);
+  if (ok) setTimeout(checkUpdates, 2500);
+}
+
+function setUpgradeRunningUI(on) {
+  const stop = $('#updates-stop-all');
+  stop.hidden = !on;
+  stop.disabled = false;
+  stop.textContent = '■ Stop all';
+  $('#updates-upgrade-all').hidden = on;
+  $('#updates-upgrade-selected').hidden = on;
+  $('#check-updates').disabled = on;
+  $('#updates-table').classList.toggle('upgrading', on);
+  $$('#updates-table input[type=checkbox]').forEach((c) => (c.disabled = on));
+  if (!on) {
+    $('#updates-upgrade-all').disabled = !(state.updates?.items || []).length;
+    updateUpdatesSelection();
+    $('#updates-progress').hidden = true;
+  }
+}
+
+const UPG_PHASE = {
+  starting: 'Starting…',
+  downloading: 'Downloading',
+  verifying: 'Verifying…',
+  installing: 'Installing…',
+  'waiting for admin': 'Waiting for admin prompt…',
+  finishing: 'Finishing…',
+};
+
+function onUpgradeStatus(s) {
+  const prev = upg.statuses.get(s.id);
+  upg.statuses.set(s.id, s);
+  const row = $(`#updates-table tr[data-id="${cssEscape(s.id)}"]`);
+  if (row) {
+    row.classList.remove('upd-queued', 'upd-running', 'upd-done', 'upd-failed', 'upd-skipped');
+    row.classList.add('upd-' + (s.status === 'stopped' ? 'skipped' : s.status));
+  }
+  if (s.status === 'running') {
+    upg.current = s.id;
+    if (!prev || prev.status !== 'running') {
+      if (row) row.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      setUpdateStatus(s.id, `
+        <div class="upd-live">
+          <span class="upd-spin"></span>
+          <div class="upd-live-main">
+            <div class="upd-phase"></div>
+            <div class="upd-bar"><span></span></div>
+          </div>
+          <button class="ghost-btn upd-stop" title="Stop this upgrade">Stop</button>
+        </div>`);
+      const btn = row && row.querySelector('.upd-stop');
+      if (btn) btn.onclick = () => cancelUpgrade(s.id, btn);
+    }
+    if (row) {
+      const label = UPG_PHASE[s.phase] || 'Working…';
+      row.querySelector('.upd-phase').textContent = s.phase === 'downloading' && s.pct != null ? `${label} ${s.pct}%` : label;
+      const bar = row.querySelector('.upd-bar');
+      bar.classList.toggle('indeterminate', s.pct == null);
+      bar.querySelector('span').style.width = s.pct == null ? '' : `${Math.max(3, s.pct)}%`;
+    }
+  } else if (s.status === 'queued') {
+    setUpdateStatus(s.id, '<div class="upd-q"><span class="badge-queued">queued</span><button class="ghost-btn upd-skip" title="Don’t upgrade this one">Skip</button></div>');
+    const btn = row && row.querySelector('.upd-skip');
+    if (btn) btn.onclick = () => cancelUpgrade(s.id, btn);
+  } else {
+    upg.finished++;
+    if (upg.current === s.id) upg.current = null;
+    const html = {
+      done: '<span class="badge-done">✓ updated</span>',
+      failed: `<span class="badge-fail">failed${s.code ? ' (' + s.code + ')' : ''}</span>`,
+      skipped: '<span class="badge-skip">skipped</span>',
+      stopped: '<span class="badge-skip">stopped</span>',
+    }[s.status];
+    setUpdateStatus(s.id, html || '');
+  }
+  renderUpgradeProgress();
+}
+
+function renderUpgradeProgress() {
+  const box = $('#updates-progress');
+  if (!upg.running) return;
+  box.hidden = false;
+  const cur = upg.current && upg.statuses.get(upg.current);
+  const item = cur && (state.updates?.items || []).find((i) => i.id === upg.current);
+  const name = item ? item.name : upg.current;
+  const done = upg.finished;
+  box.innerHTML = `
+    <span class="upd-spin"></span>
+    <div class="up-main">
+      <div class="up-title">${cur ? `Updating <b>${escapeHtml(name)}</b> — ${escapeHtml((UPG_PHASE[cur.phase] || 'working').replace('…', '').toLowerCase())}` : 'Wrapping up…'}</div>
+      <div class="up-sub">${done} of ${upg.total} finished</div>
+    </div>
+    <div class="up-bar"><span style="width:${(done / Math.max(1, upg.total)) * 100}%"></span></div>`;
+}
+
+async function cancelUpgrade(id, btn) {
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = btn.classList.contains('upd-stop') ? 'Stopping…' : 'Skipped';
+  }
+  await md.winget.cancel(id);
+}
+
+async function stopAllUpgrades() {
+  const btn = $('#updates-stop-all');
+  btn.disabled = true;
+  btn.textContent = 'Stopping…';
+  await md.winget.cancelAll();
 }
 
 function setUpdateStatus(id, html) {
@@ -2478,6 +2593,8 @@ function bindUI() {
   $('#check-updates').addEventListener('click', checkUpdates);
   $('#updates-upgrade-selected').addEventListener('click', upgradeSelectedUpdates);
   $('#updates-upgrade-all').addEventListener('click', upgradeAllUpdates);
+  $('#updates-stop-all').addEventListener('click', stopAllUpgrades);
+  md.winget.onStatus(onUpgradeStatus);
 
   // startup apps
   $('#refresh-startup').addEventListener('click', refreshStartup);
