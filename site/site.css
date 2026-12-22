@@ -34,18 +34,15 @@ section{max-width:1120px;margin:0 auto;padding:88px 24px}
 .sky-caption{display:flex;flex-wrap:wrap;justify-content:center;gap:16px;font-size:12px;color:var(--mute)}
 .sky-caption span::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;background:var(--dot)}
 
-.phases{max-width:880px;text-align:center}
-.phases h2{margin-bottom:40px}
-.phase{display:flex;flex-direction:column;align-items:center;gap:22px;padding:72px 0;border-top:1px solid var(--line)}
-.words p{max-width:560px;margin-left:auto;margin-right:auto}
-.moon{width:56px;height:56px;border-radius:50%;background:radial-gradient(circle at 36% 30%,#f4f8ff,#8db4ff 45%,#2e6bff 80%);position:relative;overflow:hidden;box-shadow:0 0 34px rgba(61,123,255,.55)}
+.phases h2{text-align:center;margin-bottom:40px}
+.phase{display:grid;grid-template-columns:64px 1fr 1.5fr;gap:28px;align-items:center;padding:44px 0;border-top:1px solid var(--line)}
+.moon{width:56px;height:56px;border-radius:50%;align-self:start;background:radial-gradient(circle at 36% 30%,#f4f8ff,#8db4ff 45%,#2e6bff 80%);position:relative;overflow:hidden;box-shadow:0 0 34px rgba(61,123,255,.55)}
 .moon::after{content:"";position:absolute;inset:0;border-radius:50%;background:var(--ink);transition:transform 1.1s cubic-bezier(.2,.7,.2,1)}
 .phase.in .m1::after{transform:translateX(-22%)}.phase.in .m2::after{transform:translateX(-50%)}
 .phase.in .m3::after{transform:translateX(-76%)}.phase.in .m4::after{transform:translateX(-101%)}
 .words p{color:var(--mute);margin-top:10px}
-figure{width:100%}
 figure img{display:block;width:100%;height:auto;border-radius:14px;border:1px solid var(--line);box-shadow:0 30px 60px rgba(0,0,0,.45)}
-.ticks{list-style:none;text-align:left;width:100%;max-width:480px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:22px 26px}
+.ticks{list-style:none;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:22px 26px}
 .ticks li{padding:8px 0}.ticks li::before{content:"●";color:var(--accent);margin-right:12px;font-size:11px}
 
 /* The AI part has its own violet sky. */
@@ -87,7 +84,9 @@ footer{text-align:center;padding:30px 24px 48px;color:var(--mute);border-top:1px
 .js .in .ticks li{opacity:1;transform:none}
 .js .in .ticks li:nth-child(2){transition-delay:.2s}.js .in .ticks li:nth-child(3){transition-delay:.4s}
 
-.scene{position:relative;width:520px;flex:none;height:220px;overflow:hidden}
+.scene{position:relative;width:520px;height:220px;overflow:hidden;margin-top:18px;zoom:.62}
+@media (min-width:1100px){.scene{zoom:.72}}
+@media (min-width:861px) and (max-width:999px){.scene{zoom:.5}}
 .scene i{position:absolute;left:0;top:0}
 /* See it: a sweep goes round and files light up behind it. */
 .see-scene::before{content:"";position:absolute;left:50%;top:50%;width:210px;height:210px;margin:-105px;border-radius:50%;border:1px solid var(--line);background:repeating-radial-gradient(circle,transparent 0 34px,rgba(141,180,255,.14) 35px 36px)}
@@ -113,7 +112,8 @@ footer{text-align:center;padding:30px 24px 48px;color:var(--mute);border-top:1px
   #sky{height:340px}
   .sister{margin:0 16px;padding:28px}
   section{padding-top:64px;padding-bottom:64px}
-  .scene{zoom:.62}
+  .phase{grid-template-columns:56px 1fr}.phase figure,.phase .ticks{grid-column:1/-1}
+  .scene{zoom:.46}
 }
 @media (prefers-reduced-motion:reduce){
   html{scroll-behavior:auto}
