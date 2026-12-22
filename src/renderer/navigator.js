@@ -7,7 +7,7 @@
      with the file selected), loading folders lazily on the way.
    - Search box in the top bar (Ctrl+F): files and folders by name.
    - Folder tree in the sidebar: the scanned folder's structure, with
-     ✨ Organize on every folder.
+     ⊞ Organize on every folder.
    Uses helpers from renderer.js / organize-ui.js.
    ============================================================ */
 
@@ -197,7 +197,7 @@ async function renderFolderTree() {
               <button class="ft-caret${r.hasKids ? '' : ' none'}${r.open ? ' open' : ''}" tabindex="-1">${r.hasKids ? '›' : ''}</button>
               <span class="ft-name">${escapeHtml(r.depth ? r.node.name : basename(r.node.path) || r.node.path)}</span>
               <span class="ft-size">${formatBytes(r.node.size)}</span>
-              <button class="ft-org" title="Organize “${escapeHtml(r.node.name || r.node.path)}” with AI">✨</button>
+              <button class="ft-org" title="Organize “${escapeHtml(r.node.name || r.node.path)}” with AI">⊞</button>
             </div>`
       )
       .join('')}</div>`;

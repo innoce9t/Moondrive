@@ -269,7 +269,7 @@ async function applyOrganizer() {
   orgLoading(null);
   $('#organize-plan').innerHTML = `
     <div class="organize-result">
-      <div class="or-big">✨</div>
+      <div class="or-big">⊞</div>
       <p><strong>${ok}</strong> of ${moves.length} items moved into the new layout.</p>
       ${failed.length ? `<details class="org-skipped" open><summary>${failed.length} couldn’t be moved</summary>${failed
         .map((f) => `<div>${escapeHtml(basename(f.from))} — ${escapeHtml(f.error)}</div>`)
@@ -359,7 +359,7 @@ async function renderOrganizePage() {
   const here = currentFolder() && !currentFolder()._synthetic ? currentFolder() : state.scan.root;
   el.innerHTML = `
     <div class="org-hero">
-      <div class="org-hero-ico">✨</div>
+      <div class="org-hero-ico">⊞</div>
       <div class="org-hero-main">
         <h3>Tidy a folder with AI</h3>
         <p>Moondrive asks a few questions (group similar files? what is this folder for?), then shows the current and proposed layout side by side. Nothing moves until you apply, and Undo puts everything back.</p>
@@ -374,7 +374,7 @@ async function renderOrganizePage() {
   $('#org-page-here').onclick = () => openOrganizer(here.path, here.name || basename(here.path));
   $('#org-page-pick').onclick = () => {
     focusSearch();
-    toast('Search for a folder, open it, then use ✨ in the sidebar tree', 'info', 4000);
+    toast('Search for a folder, open it, then use ⊞ in the sidebar tree', 'info', 4000);
   };
   const res = await md.organize.candidates();
   const box = $('#org-cands');
@@ -395,7 +395,7 @@ async function renderOrganizePage() {
       </div>
       <div class="org-cand-stats"><b>${formatNumber(f.files)}</b> loose files · ${formatNumber(f.dirs)} folders<br><small>${f.kinds.map(escapeHtml).join(', ') || 'mixed'} · ${formatBytes(f.size)}</small></div>
       <button class="ghost-btn org-cand-open" title="Show in graph">Open</button>
-      <button class="primary-btn org-cand-go">✨ Organize</button>
+      <button class="primary-btn org-cand-go">⊞ Organize</button>
     </div>`
     )
     .join('');

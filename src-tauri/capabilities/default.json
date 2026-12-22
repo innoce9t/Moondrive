@@ -1,0 +1,12 @@
+{
+  "identifier": "default",
+  "description": "The main window: events and the custom title bar. Everything else goes through the app's own `ipc` command.",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-close"
+  ]
+}

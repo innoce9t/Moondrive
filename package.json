@@ -10,7 +10,10 @@
     "dev": "electron . --dev",
     "pack": "electron-builder --dir",
     "dist": "electron-builder",
-    "demo:folder": "node scripts/make-demo-folder.js"
+    "demo:folder": "node scripts/make-demo-folder.js",
+    "tauri:dev": "tauri dev",
+    "tauri:build": "tauri build",
+    "tauri": "tauri"
   },
   "build": {
     "appId": "com.moondrive.app",
@@ -41,6 +44,7 @@
     }
   },
   "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1",
     "electron": "^31.0.0",
     "electron-builder": "^24.13.3"
   },

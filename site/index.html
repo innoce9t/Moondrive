@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Moondrive: see what fills your drive, then put it in order</title>
+<meta name="description" content="A small, free Windows app that maps your disk, finds duplicates and junk, organises folders with the AI you choose and keeps versioned backups. Install it with one line.">
+<meta name="theme-color" content="#0b0a14">
+<link rel="canonical" href="https://ahsan.live/moondrive/">
+<link rel="icon" type="image/svg+xml" href="{{icon.svg}}">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Moondrive: see what fills your drive, then put it in order">
+<meta property="og:description" content="A small, free Windows app for disk space, clean up, AI organising and backups.">
+<meta property="og:url" content="https://ahsan.live/moondrive/">
+<meta property="og:image" content="https://ahsan.live{{og.jpg}}">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="{{site.css}}">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="nav">
+  <a class="brand" href="/moondrive/"><img src="{{icon.svg}}" alt="" width="30" height="30"><span>Moondrive</span></a>
+  <nav aria-label="Main"><a href="#phases">What it does</a><a href="#ai">AI</a><a href="#faq">Questions</a><a class="btn gold" href="#install">Install</a></nav>
+</header>
+
+<main id="main">
+  <section class="hero">
+    <canvas id="sky" aria-hidden="true"></canvas>
+    <div class="hero-text">
+      <p class="eyebrow">For Windows · free and open source</p>
+      <h1>Your drive is a night sky.<br><em>Find your way round it.</em></h1>
+      <p class="lead">Moondrive maps every file, shows what is taking the room, clears out copies and junk, and helps you put folders in order.</p>
+      <div class="install" id="install">
+        <p class="install-title">Install with one line</p>
+        <div class="cmd"><code id="cmd">powershell -c "irm https://raw.githubusercontent.com/innoce9t/Moondrive/main/install.ps1 | iex"</code><button type="button" id="copy" hidden>Copy</button></div>
+        <p class="note">Paste it into Command Prompt or PowerShell and press Enter. It downloads the latest release, checks it against GitHub's SHA-256 and installs it for your account. No administrator rights. <a href="https://github.com/innoce9t/Moondrive/blob/main/install.ps1">Read the script first</a>.</p>
+        <a class="btn gold big" href="https://github.com/innoce9t/Moondrive/releases/latest">Download the installer</a>
+        <span class="note">Windows 10 or 11, 64-bit · {{size}}</span>
+      </div>
+    </div>
+    <p class="sky-caption" aria-hidden="true"><span data-c="#ffd479">video</span><span data-c="#7fd7ff">photos</span><span data-c="#b79cff">music</span><span data-c="#8ff0b4">code</span><span data-c="#ff9db1">archives</span></p>
+  </section>
+
+  <section id="phases" class="phases">
+    <h2>Four phases, one tidy drive</h2>
+    <article class="phase reveal">
+      <div class="moon m1" aria-hidden="true"></div>
+      <div class="words"><h3>See it</h3><p>Scan a folder or a whole drive. Fly through it as an orbit map or a treemap, search by name, list the largest files and see what changed since last time.</p></div>
+      <figure><img src="{{graph.webp}}" alt="Moondrive's orbit map of a sample drive, with a bubble for each folder" loading="lazy" width="1440" height="900"></figure>
+    </article>
+    <article class="phase reveal">
+      <div class="moon m2" aria-hidden="true"></div>
+      <div class="words"><h3>Clear it</h3><p>Find true duplicates by content, spot caches and logs, uninstall apps, trim what starts with Windows and update your programs. Deletions go to the Recycle Bin.</p></div>
+      <figure><img src="{{treemap.webp}}" alt="Treemap view showing which folders take the most space" loading="lazy" width="1440" height="900"></figure>
+    </article>
+    <article class="phase reveal">
+      <div class="moon m3" aria-hidden="true"></div>
+      <div class="words"><h3>Order it</h3><p>Pick a messy folder. Moondrive asks a few questions, shows today's layout beside the proposed one, and moves nothing until you say so. Undo puts it all back.</p></div>
+      <figure><img src="{{organize.webp}}" alt="The Organize page offering to tidy a folder with AI" loading="lazy" width="1440" height="900"></figure>
+    </article>
+    <article class="phase reveal">
+      <div class="moon m4" aria-hidden="true"></div>
+      <div class="words"><h3>Keep it</h3><p>Versioned backups on a schedule, scheduled scans from the tray and an activity log of everything Moondrive changes or runs.</p></div>
+      <ul class="ticks"><li>Restore an older version of any file</li><li>Leave out what you don't want copied</li><li>Updates itself from GitHub releases</li></ul>
+    </article>
+  </section>
+
+  <section id="ai" class="ai reveal">
+    <h2>Bring the AI you already have</h2>
+    <p>The assistant sees sizes and file names, never what is inside your files. With Ollama or LM Studio nothing leaves your PC at all.</p>
+    <dl>
+      <div><dt>Sign in</dt><dd>ChatGPT, Claude Code, Codex, Gemini CLI, Antigravity</dd></div>
+      <div><dt>API key</dt><dd>Claude, OpenAI, Gemini, OpenRouter, any compatible server</dd></div>
+      <div><dt>On your PC</dt><dd>Ollama, LM Studio</dd></div>
+    </dl>
+    <p class="note">There is also an MCP server, so AI apps can ask about your saved scans, read only.</p>
+  </section>
+
+  <section id="faq" class="faq reveal">
+    <h2>Questions</h2>
+    <details><summary>Windows warns me when I run the installer</summary><p>The installer isn't code-signed yet, so SmartScreen may say it doesn't recognise it. The source is public, and the one-line install checks the download against the SHA-256 GitHub publishes.</p></details>
+    <details><summary>Can it delete something important?</summary><p>Moondrive only touches folders you grant it. Deleting moves files to the Recycle Bin, and organising can be undone.</p></details>
+    <details><summary>Do I need an account?</summary><p>No. Everything except the AI assistant works without one, and offline.</p></details>
+    <details><summary>How do I remove it?</summary><p>Settings, Apps, Installed apps, Moondrive, Uninstall.</p></details>
+  </section>
+
+  <section class="sister reveal">
+    <div class="fences" aria-hidden="true"><i></i><i></i><i></i></div>
+    <div><p class="eyebrow">Also by Ahsan</p><h2>Drive in order. Desktop next.</h2><p>My Fences groups the icons on your desktop into neat glass fences. Small, free and made for Windows 11.</p><a class="btn" href="/myfences/">Get My Fences</a></div>
+  </section>
+
+  <section class="coffee reveal">
+    <h2>Saved you some space?</h2>
+    <a class="btn gold big" href="/coffee">☕ Buy me a coffee</a>
+  </section>
+</main>
+<footer><p>Built by <a href="/">Ahsan Nawazish</a> · <a href="https://github.com/innoce9t/Moondrive">Source on GitHub</a></p></footer>
+<script src="{{site.js}}" defer></script>
+</body>
+</html>

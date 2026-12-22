@@ -247,3 +247,15 @@ MIT
 
 Built by **Ahsan Nawazish** — AI / ML Engineer. A systems-focused desktop project: concurrency-tuned scanning, IPC architecture, security sandboxing, and hand-rolled Canvas visualizations.
 [Portfolio](https://ahsan.live) · [LinkedIn](https://linkedin.com/in/anawazish) · [GitHub](https://github.com/innoce9t)
+
+## Moondrive for Windows (Rust)
+
+`src-tauri/` holds the Rust (Tauri) version of the app. It uses the same interface and data files as the Electron one.
+
+Install on Windows:
+
+```powershell
+irm https://raw.githubusercontent.com/innoce9t/Moondrive/main/install.ps1 | iex
+```
+
+Build it with `npm run tauri:build` (needs Rust and `TAURI_SIGNING_PRIVATE_KEY`). Pushing a tag such as `v2.0.0` publishes a release that installed copies update from. The web page at [ahsan.live/moondrive](https://ahsan.live/moondrive/) is built from `site/`.

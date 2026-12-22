@@ -749,7 +749,7 @@ function renderDetailsHere() {
     <div class="dh-label">This folder</div>
     <div class="dh-name" title="${escapeHtml(f.path)}">${escapeHtml(f.name || basename(f.path) || f.path)}</div>
     <div class="dh-meta">${formatBytes(f.size)} · ${formatNumber(kids.length - dirs)} files · ${formatNumber(dirs)} folders</div>
-    <button class="primary-btn organize-action" id="dh-organize">✨ Organize this folder…</button>
+    <button class="primary-btn organize-action" id="dh-organize">⊞ Organize this folder…</button>
     <p class="dh-hint">The AI asks a few questions, then shows the current and proposed layout side by side before anything moves.</p>`;
   $('#dh-organize').onclick = () => openOrganizer(f.path, f.name);
 }

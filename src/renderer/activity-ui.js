@@ -20,7 +20,7 @@ const ACT_KINDS = [
   ['access', 'Access'],
   ['settings', 'Settings'],
 ];
-const ACT_ICON = { apps: '⭳', files: '🗂', organize: '✨', backup: '⛁', scan: '◎', schedule: '⏱', access: '🔑', settings: '⚙' };
+const ACT_ICON = { apps: '⭳', files: '🗂', organize: '⊞', backup: '⛁', scan: '◎', schedule: '⏱', access: '🔑', settings: '⚙' };
 
 async function renderActivity() {
   const body = $('#activity-body');
