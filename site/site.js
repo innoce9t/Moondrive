@@ -49,7 +49,7 @@
       else if (!e.isIntersecting) e.target.classList.remove('in');
     }
   }, { threshold: [0, 0.2] });
-  document.querySelectorAll('.phase').forEach((n) => play.observe(n));
+  document.querySelectorAll('.phase, .ai').forEach((n) => play.observe(n));
   document.querySelectorAll('[data-c]').forEach((n) => n.style.setProperty('--dot', n.dataset.c));
 
   const copy = document.getElementById('copy');
