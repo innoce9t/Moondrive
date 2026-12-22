@@ -21,7 +21,7 @@
 
   const canvas = document.getElementById('sky');
   const g = canvas.getContext('2d');
-  const colours = ['#ffd479', '#7fd7ff', '#b79cff', '#8ff0b4', '#ff9db1'];
+  const colours = ['#5b8cff', '#34e0ff', '#b79cff', '#8ff0b4', '#ff9db1'];
   let w = 0, h = 0, cx = 0, cy = 0, unit = 0, files = [], stars = [], frame = 0, visible = true;
   const rnd = Math.random;
 
@@ -73,19 +73,32 @@
       g.arc(cx + fx + (ox - fx) * order, cy + fy + (oy - fy) * order, f.size, 0, Math.PI * 2);
       g.fill();
     }
-    // The moon: a lit disc with a shadow that waxes as things fall into place.
-    const r = unit * 0.2;
+    // The moon from the app icon: a blue crescent with a small node circling it.
+    const r = unit * 0.21;
     g.globalAlpha = 1;
+    const halo = g.createRadialGradient(cx, cy, 0, cx, cy, r * 2);
+    halo.addColorStop(0, 'rgba(61,123,255,.45)');
+    halo.addColorStop(1, 'rgba(61,123,255,0)');
+    g.fillStyle = halo;
+    g.beginPath(); g.arc(cx, cy, r * 2, 0, Math.PI * 2); g.fill();
     g.save();
-    g.shadowColor = 'rgba(255,212,121,.55)';
-    g.shadowBlur = 40;
-    g.fillStyle = '#ffe3a6';
+    g.beginPath();
+    g.rect(0, 0, w, h);
+    g.arc(cx + r * 0.52, cy - r * 0.46, r * 0.866, 0, Math.PI * 2);
+    g.clip('evenodd');
+    const lit = g.createRadialGradient(cx - r * 0.3, cy - r * 0.4, 0, cx - r * 0.3, cy - r * 0.4, r * 1.6);
+    lit.addColorStop(0, '#f4f8ff');
+    lit.addColorStop(0.45, '#8db4ff');
+    lit.addColorStop(1, '#2e6bff');
+    g.fillStyle = lit;
     g.beginPath(); g.arc(cx, cy, r, 0, Math.PI * 2); g.fill();
     g.restore();
+    const na = still ? -0.3 : t * 0.5 - 0.3;
     g.save();
-    g.beginPath(); g.arc(cx, cy, r, 0, Math.PI * 2); g.clip();
-    g.fillStyle = 'rgba(11,10,20,.86)';
-    g.beginPath(); g.arc(cx - r * (0.45 + 1.6 * order), cy - r * 0.15, r, 0, Math.PI * 2); g.fill();
+    g.shadowColor = '#34e0ff';
+    g.shadowBlur = 18;
+    g.fillStyle = '#34e0ff';
+    g.beginPath(); g.arc(cx + Math.cos(na) * r * 1.3, cy + Math.sin(na) * r * 0.55, r * 0.14, 0, Math.PI * 2); g.fill();
     g.restore();
   }
 
