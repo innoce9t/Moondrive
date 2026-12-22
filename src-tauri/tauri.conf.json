@@ -3,7 +3,11 @@
   "productName": "Moondrive",
   "version": "2.0.0",
   "identifier": "com.moondrive.app",
-  "build": { "frontendDist": "dist" },
+  "build": {
+    "frontendDist": "dist",
+    "beforeBuildCommand": "node scripts/tauri-prepare.js",
+    "beforeDevCommand": "node scripts/tauri-prepare.js"
+  },
   "app": {
     "withGlobalTauri": true,
     "windows": [
@@ -20,20 +24,35 @@
         "dragDropEnabled": false
       }
     ],
-    "security": { "csp": null }
+    "security": {
+      "csp": null
+    }
   },
   "plugins": {
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDc3RDg2NEREMjIzNDQ1OEQKUldTTlJUUWkzV1RZZDExOW9SM3gvQ1k0eVFWSzk3RkhUOFhBcjFmbVhpMktPdlV6Nm91NHk3d2sK",
-      "endpoints": ["https://github.com/innoce9t/Moondrive/releases/latest/download/latest.json"],
-      "windows": { "installMode": "passive" }
+      "endpoints": [
+        "https://github.com/innoce9t/Moondrive/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
     }
   },
   "bundle": {
     "active": true,
     "createUpdaterArtifacts": true,
-    "targets": ["nsis"],
-    "icon": ["icons/icon.ico", "icons/icon.png"],
-    "windows": { "nsis": { "installMode": "currentUser" } }
+    "targets": [
+      "nsis"
+    ],
+    "icon": [
+      "icons/icon.ico",
+      "icons/icon.png"
+    ],
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    }
   }
 }

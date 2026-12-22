@@ -28,6 +28,8 @@ fn main() {
 
     println!("cargo:rerun-if-changed=../src/renderer");
     println!("cargo:rerun-if-changed=bridge.js");
+    // Refill the folder if it was emptied.
+    println!("cargo:rerun-if-changed=dist/index.html");
     println!("cargo:rerun-if-changed=ai-ui.js");
     println!("cargo:rerun-if-changed=../CHANGELOG.md");
     tauri_build::build();
