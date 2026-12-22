@@ -41,12 +41,13 @@
     g.setTransform(ratio, 0, 0, ratio, 0, 0);
     const narrow = w < 860;
     cx = w / 2;
-    cy = h / 2;
-    unit = Math.min(w / 2.05, h / 1.35);
+    cy = h * 0.42;
+    // On a narrow screen the outer orbits may run off the sides so the moon stays big.
+    unit = Math.min(w / (narrow ? 1.6 : 2.02), h * 0.68);
     stars = Array.from({ length: Math.round((w * h) / 9000) }, () => [rnd() * w, rnd() * h, rnd()]);
     files = Array.from({ length: narrow ? 90 : 190 }, (_, i) => {
       const kind = i % colours.length;
-      return { kind, a: rnd() * Math.PI * 2, size: 1.5 + rnd() ** 3 * 5, wild: [rnd() * 2.4 - 1.2, rnd() * 1.3 - 0.65], lane: 0.36 + kind * 0.15 + rnd() * 0.035 };
+      return { kind, a: rnd() * Math.PI * 2, size: 1.5 + rnd() ** 3 * 5, wild: [rnd() * 2.4 - 1.2, rnd() * 1.3 - 0.65], lane: 0.42 + kind * 0.14 + rnd() * 0.035 };
     });
   }
 
@@ -68,7 +69,7 @@
     for (let k = 0; k < colours.length; k++) {
       g.globalAlpha = 0.09 * order;
       g.beginPath();
-      g.ellipse(cx, cy, unit * (0.38 + k * 0.15), unit * (0.38 + k * 0.15) * 0.62, -0.28, 0, Math.PI * 2);
+      g.ellipse(cx, cy, unit * (0.44 + k * 0.14), unit * (0.44 + k * 0.14) * 0.62, -0.28, 0, Math.PI * 2);
       g.stroke();
     }
     for (const f of files) {
@@ -79,11 +80,11 @@
       g.globalAlpha = 0.85;
       g.fillStyle = colours[f.kind];
       g.beginPath();
-      g.arc(cx + fx + (ox - fx) * order, cy + fy + (oy - fy) * order, f.size, 0, Math.PI * 2);
+      g.arc(cx + fx + (ox - fx) * order, cy + fy + (oy - fy) * order, f.size * Math.max(1, unit / 420), 0, Math.PI * 2);
       g.fill();
     }
     // The moon from the app icon: a blue crescent with a small node circling it.
-    const r = unit * 0.21;
+    const r = unit * 0.27;
     g.globalAlpha = 1;
     const halo = g.createRadialGradient(cx, cy, 0, cx, cy, r * 2);
     halo.addColorStop(0, 'rgba(61,123,255,.45)');
