@@ -26,6 +26,7 @@
 <main id="main">
   <section class="hero">
     <canvas id="sky" aria-hidden="true"></canvas>
+    <p class="sky-caption" aria-hidden="true"><span data-c="#5b8cff">video</span><span data-c="#7fd7ff">photos</span><span data-c="#b79cff">music</span><span data-c="#8ff0b4">code</span><span data-c="#ff9db1">archives</span></p>
     <div class="hero-text">
       <p class="eyebrow">For Windows · free and open source</p>
       <h1>Your drive is a night sky.<br><em>Find your way round it.</em></h1>
@@ -38,40 +39,44 @@
         <span class="note">Windows 10 or 11, 64-bit · {{size}}</span>
       </div>
     </div>
-    <p class="sky-caption" aria-hidden="true"><span data-c="#5b8cff">video</span><span data-c="#7fd7ff">photos</span><span data-c="#b79cff">music</span><span data-c="#8ff0b4">code</span><span data-c="#ff9db1">archives</span></p>
   </section>
 
   <section id="phases" class="phases">
     <h2>Four phases, one tidy drive</h2>
-    <article class="phase reveal">
+    <article class="phase see">
       <div class="moon m1" aria-hidden="true"></div>
       <div class="words"><h3>See it</h3><p>Scan a folder or a whole drive. Fly through it as an orbit map or a treemap, search by name, list the largest files and see what changed since last time.</p></div>
+      <div class="scene see-scene" data-scene="see" aria-hidden="true"></div>
       <figure><img src="{{graph.webp}}" alt="Moondrive's orbit map of a sample drive, with a bubble for each folder" loading="lazy" width="1440" height="900"></figure>
     </article>
-    <article class="phase reveal">
+    <article class="phase clear">
       <div class="moon m2" aria-hidden="true"></div>
       <div class="words"><h3>Clear it</h3><p>Find true duplicates by content, spot caches and logs, uninstall apps, trim what starts with Windows and update your programs. Deletions go to the Recycle Bin.</p></div>
+      <div class="scene clear-scene" data-scene="clear" aria-hidden="true"></div>
       <figure><img src="{{treemap.webp}}" alt="Treemap view showing which folders take the most space" loading="lazy" width="1440" height="900"></figure>
     </article>
-    <article class="phase reveal">
+    <article class="phase order">
       <div class="moon m3" aria-hidden="true"></div>
       <div class="words"><h3>Order it</h3><p>Pick a messy folder. Moondrive asks a few questions, shows today's layout beside the proposed one, and moves nothing until you say so. Undo puts it all back.</p></div>
+      <div class="scene order-scene" data-scene="order" aria-hidden="true"></div>
       <figure><img src="{{organize.webp}}" alt="The Organize page offering to tidy a folder with AI" loading="lazy" width="1440" height="900"></figure>
     </article>
-    <article class="phase reveal">
+    <article class="phase keep">
       <div class="moon m4" aria-hidden="true"></div>
       <div class="words"><h3>Keep it</h3><p>Versioned backups on a schedule, scheduled scans from the tray and an activity log of everything Moondrive changes or runs.</p></div>
+      <div class="scene keep-scene" data-scene="keep" aria-hidden="true"></div>
       <ul class="ticks"><li>Restore an older version of any file</li><li>Leave out what you don't want copied</li><li>Updates itself from GitHub releases</li></ul>
     </article>
   </section>
 
   <section id="ai" class="ai reveal">
+    <div class="orb" aria-hidden="true"><i></i><i></i><i></i></div>
     <h2>Bring the AI you already have</h2>
     <p>The assistant sees sizes and file names, never what is inside your files. With Ollama or LM Studio nothing leaves your PC at all.</p>
     <dl>
-      <div><dt>Sign in</dt><dd>ChatGPT, Claude Code, Codex, Gemini CLI, Antigravity</dd></div>
-      <div><dt>API key</dt><dd>Claude, OpenAI, Gemini, OpenRouter, any compatible server</dd></div>
-      <div><dt>On your PC</dt><dd>Ollama, LM Studio</dd></div>
+      <div><dt>Sign in</dt><dd><span style="--i:0">ChatGPT</span><span style="--i:1">Claude Code</span><span style="--i:2">Codex</span><span style="--i:3">Gemini CLI</span><span style="--i:4">Antigravity</span></dd></div>
+      <div><dt>API key</dt><dd><span style="--i:5">Claude</span><span style="--i:6">OpenAI</span><span style="--i:7">Gemini</span><span style="--i:8">OpenRouter</span><span style="--i:9">Any compatible server</span></dd></div>
+      <div><dt>On your PC</dt><dd><span style="--i:10">Ollama</span><span style="--i:11">LM Studio</span></dd></div>
     </dl>
     <p class="note">There is also an MCP server, so AI apps can ask about your saved scans, read only.</p>
   </section>
