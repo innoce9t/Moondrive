@@ -88,29 +88,6 @@ footer{text-align:center;padding:30px 24px 48px;color:var(--mute);border-top:1px
 .js .in .ticks li{opacity:1;transform:none}
 .js .in .ticks li:nth-child(2){transition-delay:.2s}.js .in .ticks li:nth-child(3){transition-delay:.4s}
 
-.scene{position:relative;width:520px;height:220px;overflow:hidden;margin-top:18px;zoom:.62}
-@media (min-width:1100px){.scene{zoom:.72}}
-@media (min-width:861px) and (max-width:999px){.scene{zoom:.5}}
-.scene i{position:absolute;left:0;top:0}
-/* See it: a sweep goes round and files light up behind it. */
-.see-scene::before{content:"";position:absolute;left:50%;top:50%;width:210px;height:210px;margin:-105px;border-radius:50%;border:1px solid var(--line);background:repeating-radial-gradient(circle,transparent 0 34px,rgba(141,180,255,.14) 35px 36px)}
-.see-scene::after{content:"";position:absolute;left:50%;top:50%;width:210px;height:210px;margin:-105px;border-radius:50%;background:conic-gradient(transparent 0 270deg,rgba(52,224,255,.45));opacity:0}
-.in .see-scene::after{opacity:1;animation:sweep 2.6s linear infinite}
-.see-scene i{width:var(--s);height:var(--s);border-radius:50%;background:var(--c);box-shadow:0 0 10px var(--c);transform:translate(var(--x),var(--y)) scale(0);transition:transform .35s var(--d)}
-.in .see-scene i{transform:translate(var(--x),var(--y)) scale(1)}
-/* Clear it: the copies drop into the bin, the originals stay. */
-.clear-scene i{width:30px;height:38px;border-radius:5px;background:var(--c);transform:translate(var(--x),var(--y));transition:transform .9s cubic-bezier(.6,-.3,.7,1) var(--d),opacity .3s calc(var(--d) + .65s)}
-.in .clear-scene i.junk{transform:translate(245px,178px) scale(.2) rotate(220deg);opacity:0}
-.clear-scene::after{content:"";position:absolute;left:50%;bottom:4px;width:70px;height:26px;margin-left:-35px;border:2px solid var(--accent);border-top:0;border-radius:0 0 14px 14px}
-/* Order it: a jumble sorts itself into one column per kind. */
-.order-scene i{width:42px;height:30px;border-radius:6px;background:var(--c);transform:translate(var(--x),var(--y)) rotate(var(--r));transition:transform 1s cubic-bezier(.3,1.3,.5,1) var(--d)}
-.in .order-scene i{transform:translate(var(--tx),var(--ty)) rotate(0deg)}
-/* Keep it: every backup adds another version to the stack. */
-.keep-scene i{left:50%;top:50%;width:130px;height:164px;margin:-82px 0 0 -65px;border-radius:12px;background:var(--panel);border:1px solid var(--accent);font:600 15px/1 "Segoe UI",sans-serif;font-style:normal;color:var(--text);display:flex;align-items:flex-end;justify-content:center;padding-bottom:16px;opacity:0;transform:translateY(-70px);transition:.6s var(--d)}
-.keep-scene i::before{content:"";position:absolute;left:18px;right:18px;top:24px;height:70px;background:repeating-linear-gradient(var(--line) 0 6px,transparent 6px 16px)}
-.in .keep-scene i{opacity:1;transform:translateX(var(--x)) rotate(var(--r))}
-@keyframes sweep{to{transform:rotate(360deg)}}
-
 @media (max-width:860px){
   .nav nav a:not(.btn){display:none}
   #sky{height:340px}
@@ -118,7 +95,6 @@ footer{text-align:center;padding:30px 24px 48px;color:var(--mute);border-top:1px
   .ai dl{grid-template-columns:1fr}
   section{padding-top:64px;padding-bottom:64px}
   .phase{grid-template-columns:56px 1fr}.phase figure,.phase .ticks{grid-column:1/-1}
-  .scene{zoom:.46}
 }
 @media (prefers-reduced-motion:reduce){
   html{scroll-behavior:auto}

@@ -9,40 +9,6 @@
   document.querySelectorAll('.reveal').forEach((n) => seen.observe(n));
 
   // Each phase plays when it arrives, and again if you scroll back to it.
-  const piece = (scene, vars, text) => {
-    const n = document.createElement('i');
-    for (const k in vars) n.style.setProperty('--' + k, vars[k]);
-    if (text) n.textContent = text;
-    scene.appendChild(n);
-    return n;
-  };
-  const kinds = ['#5b8cff', '#34e0ff', '#b79cff', '#8ff0b4', '#ff9db1'];
-  const spot = (i, n) => (Math.sin(i * 12.9898 + n * 78.233) * 43758.5453) % 1; // steady "random", -1..1
-  const build = {
-    see(scene) {
-      for (let i = 0; i < 16; i++) {
-        const a = (i / 16) * Math.PI * 2 - Math.PI / 2, r = 28 + Math.abs(spot(i, 1)) * 68;
-        piece(scene, { x: `${260 + Math.cos(a) * r}px`, y: `${106 + Math.sin(a) * r}px`, s: `${7 + Math.abs(spot(i, 2)) * 9}px`, c: kinds[i % 5], d: `${(i / 16) * 2.4}s` });
-      }
-    },
-    clear(scene) {
-      for (let i = 0; i < 12; i++) {
-        const junk = i % 3 === 1;
-        piece(scene, { x: `${60 + (i % 6) * 74}px`, y: `${26 + Math.floor(i / 6) * 62}px`, c: junk ? '#ff9db1' : '#2e6bff', d: `${0.5 + i * 0.12}s` })
-          .className = junk ? 'junk' : '';
-      }
-    },
-    order(scene) {
-      for (let i = 0; i < 20; i++) {
-        const k = i % 5, row = Math.floor(i / 5);
-        piece(scene, { x: `${240 + spot(i, 3) * 220}px`, y: `${95 + spot(i, 4) * 90}px`, r: `${spot(i, 5) * 60}deg`, tx: `${115 + k * 62}px`, ty: `${34 + row * 40}px`, c: kinds[k], d: `${0.3 + i * 0.05}s` });
-      }
-    },
-    keep(scene) {
-      ['v1', 'v2', 'v3', 'v4'].forEach((v, i) => piece(scene, { x: `${(i - 1.5) * 62}px`, r: `${(i - 1.5) * 7}deg`, d: `${0.2 + i * 0.28}s` }, v));
-    }
-  };
-  document.querySelectorAll('[data-scene]').forEach((s) => build[s.dataset.scene](s));
   const play = new IntersectionObserver((entries) => {
     for (const e of entries) {
       if (e.intersectionRatio >= 0.2) e.target.classList.add('in');
