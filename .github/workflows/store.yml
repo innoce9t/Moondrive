@@ -29,6 +29,9 @@ jobs:
       - run: npx tauri build --no-bundle
       - run: ./store/build.ps1
         shell: pwsh
+      # The build machine runs as administrator, where WebView2 ignores the
+      # environment variable the test uses, so allow its debug port by policy.
+      - run: reg add HKLM\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments /v moondrive.exe /d "--remote-debugging-port=9333" /f
       - name: Test the GitHub version
         run: node scripts/smoke-test.mjs src-tauri/target/release/moondrive.exe
       - name: Install the package
