@@ -31,7 +31,7 @@
         <desktop:Extension Category="windows.startupTask" Executable="moondrive.exe" EntryPoint="Windows.FullTrustApplication">
           <desktop:StartupTask TaskId="MoondriveStartup" Enabled="false" DisplayName="Moondrive" />
         </desktop:Extension>
-        <!-- Lets AI apps start "moondrive.exe --mcp". -->
+        <!-- Lets AI apps start the MCP server. -->
         <uap3:Extension Category="windows.appExecutionAlias" Executable="moondrive.exe" EntryPoint="Windows.FullTrustApplication">
           <uap3:AppExecutionAlias>
             <desktop:ExecutionAlias Alias="moondrive.exe" />

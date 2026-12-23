@@ -22,6 +22,7 @@ jobs:
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          cache-on-failure: true
       - run: npm ci
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: 1
