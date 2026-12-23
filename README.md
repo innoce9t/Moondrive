@@ -235,13 +235,14 @@ single "+N smaller items" node you can expand.
 Moondrive runs entirely on your machine. The only network calls it makes are to
 the AI provider you chose (OpenAI/ChatGPT or Google Gemini) — and only when you
 use the assistant or auto-organize, sending only aggregate statistics and
-file/folder **names**, never contents. Your API key, ChatGPT sign-in tokens and
+file/folder **names and locations**, never contents. The full
+[privacy policy](https://ahsan.live/moondrive/privacy/) lists every connection. Your API key, ChatGPT sign-in tokens and
 granted-folder list are stored in a local JSON settings file; the tokens never
 leave the main process.
 
 ## License
 
-MIT
+[MIT](LICENSE)
 
 ## Author
 
@@ -257,5 +258,9 @@ Install on Windows:
 ```powershell
 irm https://raw.githubusercontent.com/innoce9t/Moondrive/main/install.ps1 | iex
 ```
+
+The same code also makes the Microsoft Store version; see [store/README.md](store/README.md).
+
+`node scripts/smoke-test.mjs <moondrive.exe>` runs the app on a throwaway folder and checks its features.
 
 Build it with `npm run tauri:build` (needs Rust and `TAURI_SIGNING_PRIVATE_KEY`). Pushing a tag such as `v2.0.0` publishes a release that installed copies update from. The web page at [ahsan.live/moondrive](https://ahsan.live/moondrive/) is built from `site/`.

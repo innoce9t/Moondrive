@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Moondrive privacy policy</title>
+<meta name="description" content="What Moondrive reads, what it stores on your PC and what it sends when you use the AI assistant.">
+<meta name="theme-color" content="#050a1c">
+<link rel="canonical" href="https://ahsan.live/moondrive/privacy/">
+<link rel="icon" type="image/svg+xml" href="{{icon.svg}}">
+<link rel="stylesheet" href="{{site.css}}">
+</head>
+<body>
+<header class="nav">
+  <a class="brand" href="/moondrive/"><img src="{{icon.svg}}" alt="" width="30" height="30"><span>Moondrive</span></a>
+</header>
+<main>
+  <section class="policy">
+    <h1>Privacy policy</h1>
+    <p>Last updated 23 December 2026. This covers the Moondrive app for Windows, from the Microsoft Store and from GitHub.</p>
+    <p><strong>In short:</strong> Moondrive works on your PC. It has no account, no ads and no tracking, and its author receives nothing about you or your files. Data leaves your PC only for the features listed under “What is sent”.</p>
+    <h2>What Moondrive reads</h2>
+    <p>In the folders you choose, it reads the names, locations, sizes and dates of files. To confirm duplicates it compares file contents on your PC, and backups copy the files you pick to the place you pick. It also lists installed apps, startup apps and available app updates when you open those pages.</p>
+    <h2>What it stores</h2>
+    <p>Settings, saved scans, the activity log, API keys and the ChatGPT sign-in (including the account email and plan) are kept in your Windows user profile. They are not encrypted by Moondrive, so anyone who can use your Windows account can read them.</p>
+    <h2>What is sent</h2>
+    <ul>
+      <li><strong>AI features, only when you use them.</strong> Your messages, folder totals, and the names, sizes and locations of files and folders go to the AI service you chose. A location can include your Windows user name. File contents are never sent. The services on offer are OpenAI, Anthropic, Google, OpenRouter, or a server address you enter, and each one’s own privacy policy applies. With Ollama or LM Studio on your PC, nothing leaves it.</li>
+      <li><strong>AI apps you connect.</strong> If you add Moondrive’s MCP server to an AI app, that app can read your saved scans and may send them to its own service.</li>
+      <li><strong>Updates.</strong> The GitHub version asks GitHub whether a newer version exists. The Store version is updated by the Microsoft Store. The App updates page uses Windows’ own package manager, winget.</li>
+    </ul>
+    <p>As with any connection, those services can see your IP address.</p>
+    <h2>Your choices</h2>
+    <p>You can leave the AI unused, sign out, remove a key, take back access to a folder, and clear the scan history and activity log in the app at any time. Uninstalling the Store version removes its data. After uninstalling the GitHub version, delete the <code>moondrive</code> folder in <code>%APPDATA%</code> to remove what is left. Backups you made stay where you put them.</p>
+    <h2>Changes and questions</h2>
+    <p>If this policy changes, the new version appears here with a new date. For questions, use the <a href="https://ahsan.live/contact">contact page</a>.</p>
+  </section>
+</main>
+<footer><p>Built by <a href="/">Ahsan Nawazish</a> · <a href="/moondrive/">Moondrive</a></p></footer>
+</body>
+</html>

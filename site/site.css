@@ -87,6 +87,7 @@ details{border-bottom:1px solid var(--line);padding:16px 0}summary{cursor:pointe
 .sister .fences i{opacity:0;transform:translateY(18px);transition:.6s}.sister.in .fences i{opacity:1;transform:none}
 .sister.in .fences i:nth-child(2){transition-delay:.12s}.sister.in .fences i:nth-child(3){transition-delay:.24s}
 .coffee{text-align:center}.coffee h2{margin-bottom:24px}
+.policy{max-width:760px}.policy h1{font-size:clamp(34px,5vw,52px);margin-bottom:16px}.policy h2{font-size:26px;margin-top:34px}.policy p,.policy li{color:var(--mute);margin-top:12px}.policy strong{color:var(--text)}.policy ul{padding-left:22px}
 footer{text-align:center;padding:30px 24px 48px;color:var(--mute);border-top:1px solid var(--line)}
 
 .js .reveal{opacity:0;transform:translateY(28px);transition:opacity .7s,transform .7s}

@@ -1,3 +1,8 @@
+## 2.1.0
+- Ready for the Microsoft Store: one app, two ways to install it
+- The Store version is updated by the Store and brings over your settings and saved scans
+- MIT licence and a privacy policy
+
 ## 2.0.0
 - Rebuilt in Rust: a much smaller app that uses less memory
 - Moondrive now updates itself from GitHub releases

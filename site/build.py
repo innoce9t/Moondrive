@@ -25,8 +25,10 @@ def put(match):
         f.write(files[name])
     return '/moondrive/' + hashed
 
-with open(os.path.join(here, 'index.html'), encoding='utf-8') as f:
-    html = f.read()
-with open(os.path.join(out, 'index.html'), 'w', encoding='utf-8', newline='\n') as f:
-    f.write(re.sub(r'\{\{([\w.]+)\}\}', put, html))
+os.makedirs(os.path.join(out, 'privacy'), exist_ok=True)
+for page, target in [('index.html', 'index.html'), ('privacy.html', 'privacy/index.html')]:
+    with open(os.path.join(here, page), encoding='utf-8') as f:
+        html = f.read()
+    with open(os.path.join(out, target), 'w', encoding='utf-8', newline='\n') as f:
+        f.write(re.sub(r'\{\{([\w.]+)\}\}', put, html))
 print(sorted(os.listdir(out)))

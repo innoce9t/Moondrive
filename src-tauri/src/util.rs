@@ -75,7 +75,7 @@ pub fn data_dir() -> PathBuf {
     if let Some(d) = std::env::var_os("MOONDRIVE_USER_DATA") {
         return PathBuf::from(d);
     }
-    env_dir("APPDATA", "AppData\\Roaming").join("moondrive")
+    crate::msstore::data_dir().unwrap_or_else(|| env_dir("APPDATA", "AppData\\Roaming").join("moondrive"))
 }
 
 pub fn random_bytes<const N: usize>() -> [u8; N] {

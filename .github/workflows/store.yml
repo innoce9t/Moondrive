@@ -1,0 +1,47 @@
+# Builds the Microsoft Store package (MSIX), installs it on the build machine and
+# tests it. Download it from the run's Artifacts and upload it in Partner Center.
+# Runs with every release tag, or by hand from the Actions page.
+name: Store package
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+jobs:
+  msix:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: 1
+      - run: npx tauri build --no-bundle
+      - run: ./store/build.ps1
+        shell: pwsh
+      - name: Test the GitHub version
+        run: node scripts/smoke-test.mjs src-tauri/target/release/moondrive.exe
+      - name: Install the package
+        shell: powershell
+        run: |
+          reg add HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock /v AllowDevelopmentWithoutDevLicense /t REG_DWORD /d 1 /f
+          Add-AppxPackage -Register release\store\AppxManifest.xml
+          Get-AppxPackage *Moondrive* | Format-List Name, Version, PackageFamilyName, Status
+      - name: Test the Store version
+        shell: bash
+        run: node scripts/smoke-test.mjs "$LOCALAPPDATA/Microsoft/WindowsApps/moondrive.exe" --store
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: moondrive-store-package
+          path: release/*.msix
+          if-no-files-found: error

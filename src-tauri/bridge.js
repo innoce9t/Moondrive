@@ -284,11 +284,11 @@ window.addEventListener('DOMContentLoaded', () => {
     const b = make('button', className, text);
     b.hidden = !url;
     b.addEventListener('click', () => invoke('fs:open', url));
-    links.appendChild(b);
+    return links.appendChild(b);
   };
   link('primary-btn', '☕ Buy me a coffee', COFFEE_URL);
   link('ghost-btn', 'View on GitHub', REPO_URL);
-  link('ghost-btn', '▦ Organised desktop: My Fences', 'https://ahsan.live/myfences/');
+  const fences = link('ghost-btn', '▦ Organised desktop: My Fences', 'https://ahsan.live/myfences/');
   const notes = make('div', 'about-notes');
   notes.hidden = true;
   const whatsNew = make('button', 'ghost-btn', 'What’s new');
@@ -314,7 +314,17 @@ window.addEventListener('DOMContentLoaded', () => {
   whatsNew.addEventListener('click', () => (notes.hidden ? showNotes() : (notes.hidden = true)));
   const other = document.querySelector('.view-settings .setting-card');
   if (other) other.parentElement.appendChild(card);
-  invoke('system:info').then((i) => (version.textContent = `Moondrive ${i.version}`));
+  invoke('system:info').then((i) => {
+    version.textContent = `Moondrive ${i.version}`;
+    if (!i.store) return;
+    // The Store does the updating, and may only point to other apps that are in the Store.
+    status.textContent = 'Updates come from the Microsoft Store.';
+    row.hidden = check.hidden = fences.hidden = true;
+    if (!i.otherCopy) return;
+    bannerText.textContent = 'The GitHub version of Moondrive is installed too. Uninstall it so scheduled scans and backups run from this one.';
+    bannerGo.hidden = true;
+    banner.hidden = false;
+  });
 
   // Notice shown when a newer version is out
   const banner = make('div', 'update-banner');

@@ -1,6 +1,6 @@
 [package]
 name = "moondrive"
-version = "2.0.0"
+version = "2.1.0"
 description = "Moondrive drive organiser"
 edition = "2021"
 
@@ -29,6 +29,7 @@ open = "5"
 arboard = "3"
 notify = "6"
 winreg = "0.52"
+windows = { version = "0.62", features = ["ApplicationModel", "ApplicationModel_Activation", "Storage", "Storage_Search"] }
 
 [profile.release]
 lto = true

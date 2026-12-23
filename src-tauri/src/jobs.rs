@@ -2,7 +2,7 @@
 
 use crate::ctx::Ctx;
 use crate::util::now_ms;
-use crate::{activity, backup, scheduler, winget};
+use crate::{activity, backup, msstore, scheduler, winget};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::Arc;
@@ -139,9 +139,16 @@ pub fn start_scheduler(ctx: Arc<Ctx>) {
         std::thread::sleep(Duration::from_secs(5));
         loop {
             let now = now_ms();
-            for (key, _, item) in jobs(&ctx) {
-                let due = item["nextRun"].as_f64().is_some_and(|n| n > 0.0 && n <= now as f64);
-                if due && scheduler::clean(&item["schedule"])["enabled"] == true {
+            let due: Vec<String> = jobs(&ctx)
+                .into_iter()
+                .filter(|(_, _, item)| {
+                    item["nextRun"].as_f64().is_some_and(|n| n > 0.0 && n <= now as f64) && scheduler::clean(&item["schedule"])["enabled"] == true
+                })
+                .map(|(key, _, _)| key)
+                .collect();
+            // With both versions installed, only the GitHub one runs schedules.
+            if !due.is_empty() && !msstore::other_copy() {
+                for key in due {
                     run_now(&ctx, &key);
                 }
             }

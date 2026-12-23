@@ -3,7 +3,7 @@
 use crate::ctx::Ctx;
 use crate::tree::{self, Scan};
 use crate::util::{self, basename, dirname, join, now_ms, resolve};
-use crate::{activity, ai, apps, backup, diff, dupes, jobs, organize, scan, scheduler, updates, winget};
+use crate::{activity, ai, apps, backup, diff, dupes, jobs, msstore, organize, scan, scheduler, updates, winget};
 use crate::providers;
 use serde_json::{json, Value};
 use std::fs;
@@ -130,6 +130,9 @@ fn suggested_folders() -> Vec<String> {
 }
 
 fn set_start_with_windows(on: bool) -> Result<(), String> {
+    if msstore::is_store() {
+        return msstore::set_start_with_windows(on);
+    }
     use winreg::{enums::HKEY_CURRENT_USER, RegKey};
     let (key, _) = RegKey::predef(HKEY_CURRENT_USER).create_subkey("Software\\Microsoft\\Windows\\CurrentVersion\\Run").map_err(|e| e.to_string())?;
     if on {
@@ -350,8 +353,8 @@ fn claude_config() -> std::path::PathBuf {
 }
 
 fn mcp_launch() -> Value {
-    let exe = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-    json!({ "command": exe, "args": ["--mcp"] })
+    let exe = if msstore::is_store() { msstore::alias() } else { std::env::current_exe().unwrap_or_default() };
+    json!({ "command": exe.to_string_lossy(), "args": ["--mcp"] })
 }
 
 fn mcp_info() -> Value {
@@ -368,6 +371,10 @@ fn mcp_info() -> Value {
 
 fn add_to_claude() -> Value {
     let file = claude_config();
+    // A file the Store version creates here would be private to it; an existing one is shared.
+    if msstore::is_store() && !file.exists() {
+        return fail("Claude has no config file yet. In Claude Desktop open Settings, Developer, Edit Config once, then try again.");
+    }
     let mut cfg = json!({});
     if let Ok(t) = fs::read_to_string(&file) {
         match serde_json::from_str::<Value>(&t) {
@@ -797,6 +804,7 @@ fn dispatch(ctx: &Arc<Ctx>, channel: &str, args: &[Value]) -> Reply {
 
         "system:info" => json!({
             "version": ctx.app.package_info().version.to_string(), "platform": "win32",
+            "store": msstore::is_store(), "otherCopy": msstore::other_copy(),
             "home": util::home(), "hostname": std::env::var("COMPUTERNAME").unwrap_or_default(),
         }),
 

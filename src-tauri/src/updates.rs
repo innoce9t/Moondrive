@@ -4,6 +4,7 @@
 use crate::activity;
 use crate::ctx::Ctx;
 use crate::jobs;
+use crate::msstore;
 use serde_json::{json, Value};
 use std::sync::Arc;
 use std::time::Duration;
@@ -18,6 +19,9 @@ fn describe(u: &Update) -> Value {
 }
 
 pub fn check(ctx: &Ctx) -> Value {
+    if msstore::is_store() {
+        return json!({ "ok": true, "available": false, "current": ctx.app.package_info().version.to_string() });
+    }
     match check_now(ctx) {
         Ok(Some(u)) => describe(&u),
         Ok(None) => json!({ "ok": true, "available": false, "current": ctx.app.package_info().version.to_string() }),
@@ -28,6 +32,9 @@ pub fn check(ctx: &Ctx) -> Value {
 /// Download, verify and install. On Windows the installer closes the app and
 /// starts the new version.
 pub fn install(ctx: &Ctx) -> Value {
+    if msstore::is_store() {
+        return json!({ "ok": false, "error": "The Microsoft Store updates this copy of Moondrive." });
+    }
     if jobs::busy(ctx) {
         return json!({ "ok": false, "error": "Wait for the running scan, backup or app update to finish first." });
     }
@@ -57,7 +64,7 @@ pub fn install(ctx: &Ctx) -> Value {
 /// Check at launch and every 6 hours. A launch-time update installs itself when
 /// "autoUpdate" is on and nothing is running; later ones only show a notice.
 pub fn start(ctx: Arc<Ctx>) {
-    if cfg!(debug_assertions) {
+    if cfg!(debug_assertions) || msstore::is_store() {
         return;
     }
     std::thread::spawn(move || {

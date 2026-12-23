@@ -11,6 +11,7 @@ mod dupes;
 mod ipc;
 mod jobs;
 mod mcp;
+mod msstore;
 mod organize;
 mod proc;
 mod providers;
@@ -56,7 +57,7 @@ fn main() {
         return mcp::run();
     }
     // Launched by Windows at sign-in: start in the tray.
-    let hidden = std::env::args().any(|a| a == "--hidden");
+    let hidden = std::env::args().any(|a| a == "--hidden") || msstore::started_at_sign_in();
 
     let app = tauri::Builder::default()
         // A second launch just shows the running one.

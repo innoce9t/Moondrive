@@ -1,5 +1,6 @@
 //! Installed apps (uninstall) and startup entries.
 
+use crate::msstore;
 use crate::proc::{self, cmd, command};
 use crate::winget::{parse_ps_json, run_elevated, strip_ansi};
 use serde_json::{json, Value};
@@ -136,6 +137,12 @@ pub fn set_startup(entry: &Value, enable: bool) -> Value {
         "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\{}",
         if folder { "StartupFolder" } else { "Run" }
     );
+    if msstore::is_store() && !machine && !name.is_empty() {
+        return match msstore::set_user_binary(&path, name, &[if enable { 2 } else { 3 }, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]) {
+            Ok(()) => json!({ "supported": true, "ok": true }),
+            Err(e) => json!({ "supported": true, "ok": false, "error": format!("Could not change this entry ({e}).") }),
+        };
+    }
     let hive = RegKey::predef(if machine { HKEY_LOCAL_MACHINE } else { HKEY_CURRENT_USER });
     let mut bytes = vec![0u8; 12];
     bytes[0] = if enable { 2 } else { 3 };
